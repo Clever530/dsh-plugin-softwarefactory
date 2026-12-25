@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- SF：五阶段流水线（需求→设计→代码→测试→验收）原创图标 -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#1f2937"/>
+  <path d="M12 40 L22 40 L22 30 L32 30 L32 38 L42 38 L42 24 L52 24" fill="none" stroke="#60a5fa" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="12" cy="40" r="3.4" fill="#f9fafb"/>
+  <circle cx="22" cy="30" r="3.4" fill="#f9fafb"/>
+  <circle cx="32" cy="38" r="3.4" fill="#f9fafb"/>
+  <circle cx="42" cy="24" r="3.4" fill="#f9fafb"/>
+  <circle cx="52" cy="24" r="3.4" fill="#34d399"/>
+  <rect x="10" y="48" width="44" height="4" rx="2" fill="#4b5563"/>
+</svg>

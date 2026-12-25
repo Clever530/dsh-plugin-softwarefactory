@@ -1,0 +1,149 @@
+{
+  "modelId": "waterfall-5",
+  "name": "简化瀑布五阶段（需求→设计→代码生成/实现→测试→验收）",
+  "stages": [
+    {
+      "stageId": "S01",
+      "name": "需求",
+      "purpose": "对话澄清意图，形成需求卡（目标/边界/保持不变/需要决定/建议默认值）与验收场景表（场景/操作/可观察预期），用户确认后冻结。AI 若认为某验收条件有误，只能提出修改理由，不得自行放宽条件让测试通过（REQ-012）。",
+      "inputs": ["dialogue-input", "element-pool"],
+      "outputs": ["requirement-card", "acceptance-scenarios"],
+      "entryCriteria": ["工作项创建", "存在对话输入"],
+      "exitCriteria": ["用户确认需求卡与验收场景", "未决「需要决定」项清零或显式挂起"],
+      "machineGates": [
+        {
+          "id": "s01-elements-complete",
+          "kind": "custom",
+          "description": "要素齐套校验：需求卡章节齐备（目标/边界/保持不变/需要决定/建议默认值/评审要点/修订记录）；每条验收场景含前置条件/操作/可观察预期/验证方法；REQ/SC 编号齐备；对话来源引用标注。"
+        }
+      ],
+      "humanNodes": [
+        {
+          "node": "confirm-requirements",
+          "description": "用户确认需求卡与验收场景（唯一强制人工节点，§4.2）。",
+          "critical": true
+        }
+      ],
+      "executorId": "w5-s01",
+      "reviewPolicy": { "standardSpotCheck": false, "rigorousMustReview": true }
+    },
+    {
+      "stageId": "S02",
+      "name": "设计",
+      "purpose": "轻量设计——受影响模块分析、实现方案、接口/数据影响、回归检查单；不追求文档完备，追求范围受控（REQ-010）。",
+      "inputs": ["requirement-card", "acceptance-scenarios"],
+      "outputs": ["design-spec", "regression-checklist"],
+      "entryCriteria": ["需求卡已确认"],
+      "exitCriteria": ["机器自检通过（覆盖全部验收场景、无越界、依赖方向合规）", "人工确认（标准模式可抽查；严谨模式必审）"],
+      "machineGates": [
+        {
+          "id": "s02-scenario-coverage",
+          "kind": "custom",
+          "description": "回归检查单覆盖工作项全部验收场景（scenarioIds ⊆ checklist.corresponds 中的 SC）。"
+        },
+        {
+          "id": "s02-requirement-coverage",
+          "kind": "custom",
+          "description": "需求卡全部 REQ 编号有设计落点。"
+        },
+        {
+          "id": "s02-dependency-direction",
+          "kind": "custom",
+          "description": "模块依赖方向合规（适配层→领域层→内核；执行器→内核契约与模板；内核零宿主依赖）。"
+        },
+        {
+          "id": "s02-scope",
+          "kind": "scope",
+          "description": "范围合规：范围外条目仅出现在排除清单节，无越界改动。"
+        }
+      ],
+      "humanNodes": [
+        {
+          "node": "design-confirm",
+          "description": "设计确认（标准模式抽查；严谨模式必审）。",
+          "modes": ["standard", "rigorous"]
+        }
+      ],
+      "executorId": "w5-s02",
+      "reviewPolicy": { "standardSpotCheck": true, "rigorousMustReview": true }
+    },
+    {
+      "stageId": "S03",
+      "name": "代码生成/实现",
+      "purpose": "在隔离工作区内自动开发：编码→构建→自测→预算内修复。红线（越权、删除真实数据、扩大权限、目标冲突、持续失败）立即暂停升级人工。",
+      "inputs": ["design-spec"],
+      "outputs": ["candidate-code"],
+      "entryCriteria": ["设计已确认"],
+      "exitCriteria": ["构建成功", "自测通过", "无红线"],
+      "machineGates": [
+        {
+          "id": "s03-build",
+          "kind": "build",
+          "description": "构建成功（真实执行，绑定当前构建版本）。"
+        },
+        {
+          "id": "s03-selftest",
+          "kind": "test",
+          "description": "自测通过（真实执行）。"
+        },
+        {
+          "id": "s03-no-redline",
+          "kind": "custom",
+          "description": "无红线记录（REQ-017）；超预算或红线→人工接管。"
+        }
+      ],
+      "humanNodes": [],
+      "executorId": "w5-s03",
+      "reviewPolicy": { "standardSpotCheck": false, "rigorousMustReview": false }
+    },
+    {
+      "stageId": "S04",
+      "name": "测试",
+      "purpose": "真实执行验证：构建、单元/集成测试、验收场景（新旧版可重复执行）、静态检查；输出诚实证据（五态：已通过/失败/未验证/静态分析通过/人工豁免）。",
+      "inputs": ["candidate-code", "acceptance-scenarios"],
+      "outputs": ["test-report", "evidence"],
+      "entryCriteria": ["S03 机器准出"],
+      "exitCriteria": ["验收场景全部通过或未验证项显式标记并经人工复核摘要", "失败在预算内自愈", "代码或环境变化后旧证据标记待复查，不得沿用"],
+      "machineGates": [
+        { "id": "s04-static", "kind": "lint", "description": "静态/lint 检查（真实执行）。" },
+        { "id": "s04-unit", "kind": "test", "description": "单元测试（真实执行）。" },
+        { "id": "s04-integration", "kind": "test", "description": "集成/接口测试（真实执行）。" },
+        { "id": "s04-scenario", "kind": "scenario", "description": "验收场景冒烟：全部通过或未验证显式标记（REQ-003/013/018）。" }
+      ],
+      "humanNodes": [
+        {
+          "node": "test-review",
+          "description": "人工复核摘要+差异（§4.2）。",
+          "modes": ["standard", "rigorous"]
+        }
+      ],
+      "executorId": "w5-s04",
+      "reviewPolicy": { "standardSpotCheck": true, "rigorousMustReview": true }
+    },
+    {
+      "stageId": "S05",
+      "name": "验收",
+      "purpose": "体验版本试用与去留决定；试用、认可、合并、发布是四个独立动作（REQ-014），内部预览不等于正式交付。体验版变更走 PreviewChange 流程（REQ-020）。",
+      "inputs": ["test-report", "evidence"],
+      "outputs": ["preview-record", "acceptance-decision"],
+      "entryCriteria": ["S04 准出", "预览环境就绪"],
+      "exitCriteria": ["用户决定记录在案", "合并不自动触发正式发布"],
+      "machineGates": [
+        {
+          "id": "s05-integration-regression",
+          "kind": "test",
+          "description": "合并前集成回归通过（REQ-016：合并前重查主分支变化并执行集成回归）。"
+        }
+      ],
+      "humanNodes": [
+        {
+          "node": "acceptance-decision",
+          "description": "用户试用并决定接受/继续修改/放弃；正式发布单独授权（REQ-014）。",
+          "critical": true
+        }
+      ],
+      "executorId": "w5-s05",
+      "reviewPolicy": { "standardSpotCheck": false, "rigorousMustReview": true }
+    }
+  ]
+}

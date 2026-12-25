@@ -2,10 +2,20 @@
 # 白名单模式：默认忽略工作区一切内容，仅放行代码与必要配置。
 # 过程记录（process/）、产物（artifacts/）、对话（dialogue/）、文档（docs/）、工具（tools/）、意见收集/、sf.json 等一律不入库。
 # 新增代码目录时在此追加白名单条目（!/目录名/）。
+# bundle 构建产物（dist/）与 node_modules/ 为本地构建输出，不入库（npm run build 从源码生成）。
 /*
 !/.gitignore
 !/LICENSE
 !/README.md
 !/package.json
 !/tsconfig.json
+!/vitest.config.ts
 !/src/
+!/index.js
+!/client.js
+!/cordis.patch.yml
+!/locale/
+!/icon.svg
+!/docs/
+docs/*
+!/docs/DETAIL.md
