@@ -1,0 +1,4 @@
+- insert:
+    - id: software-factory
+      name: 'dsh-plugin-softwarefactory'
+      config: {}

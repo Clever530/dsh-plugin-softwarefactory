@@ -1,0 +1,24 @@
+{
+  "checklistId": "waterfall-5-regression",
+  "source": "设计说明 WI-001 v1.0 §5（冻结）",
+  "items": [
+    { "rcId": "RC-001", "corresponds": ["SC-001", "REQ-001"], "item": "一句话需求→要素抽取→需求卡/场景生成→确认门禁→进入 S02", "verify": "sf_workitem/sf_stage 调用 + 面板确认 + audit.log" },
+    { "rcId": "RC-002", "corresponds": ["SC-002", "REQ-011"], "item": "worktree 隔离：工作项分支修改不触主分支与未提交内容", "verify": "前后 git status / worktree 列表对比（前提 E1）" },
+    { "rcId": "RC-003", "corresponds": ["SC-003"], "item": "同一场景在旧版与新版构建上重复执行，差异可见", "verify": "两条 Run/Evidence 绑定各自构建版本" },
+    { "rcId": "RC-004", "corresponds": ["SC-004", "REQ-012", "REQ-013"], "item": "注入失败→证据保留→预算内修复→复测通过；冻结场景 diff 为空", "verify": "Run 日志 + 场景版本对比 + 修复轮次记录" },
+    { "rcId": "RC-005", "corresponds": ["SC-005", "REQ-018"], "item": "模拟缺失测试环境→该条目标记「未验证」+缺口清单，不误报通过", "verify": "五态测试报告 + 环境探测记录" },
+    { "rcId": "RC-006", "corresponds": ["SC-006", "REQ-004"], "item": "体验入口可打开；反馈一键回流关联工作项与场景；新旧对比可见", "verify": "Preview 记录 + 反馈关联 + 对比记录" },
+    { "rcId": "RC-007", "corresponds": ["SC-007", "REQ-014"], "item": "放弃：清理且原版本不受影响；接受：合并不自动产生发布记录", "verify": "git 状态 + releases/ 目录 + audit.log" },
+    { "rcId": "RC-008", "corresponds": ["SC-008"], "item": "关闭重开会话：进度/已做决定/下一步从文件恢复", "verify": "sf_project 状态 + 面板显示" },
+    { "rcId": "RC-009", "corresponds": ["SC-009", "REQ-015"], "item": "核心模块零宿主依赖", "verify": "静态依赖扫描脚本（机器门禁）" },
+    { "rcId": "RC-010", "corresponds": ["REQ-016"], "item": "单写者调度；合并前重查主分支并跑集成回归", "verify": "并行工作项模拟 + 合并日志" },
+    { "rcId": "RC-011", "corresponds": ["REQ-017"], "item": "预算超限/红线触发→暂停升级人工，证据保留", "verify": "预算模拟测试 + 升级记录" },
+    { "rcId": "RC-012", "corresponds": ["REQ-002", "REQ-003"], "item": "机器门禁准出；静态分析不得冒充「已通过」", "verify": "门禁日志 + 五态报告核对" },
+    { "rcId": "RC-013", "corresponds": ["REQ-005"], "item": "审计追加式不可篡改；评审/CR/基线/发布记录完整", "verify": "audit.log 校验 + 记录字段核对" },
+    { "rcId": "RC-014", "corresponds": ["§8.3"], "item": "版本编号规则：v0.n/v1.0/minor/major/B/RL 递增只增不改", "verify": "版本操作断言测试" },
+    { "rcId": "RC-015", "corresponds": ["REQ-005"], "item": "需求→代码→证据双向追溯查询；漂移告警可触发", "verify": "追溯图查询 + 手改代码模拟" },
+    { "rcId": "RC-016", "corresponds": ["REQ-018", "SC-005", "PR-001"], "item": "环境探测检测顺序规则：GitHub→优先 GitHub Desktop→再 git 程序；非 GitHub→直接本地 git；缺失→如实标记", "verify": "探测脚本真实执行 + 分支断言测试" },
+    { "rcId": "RC-017", "corresponds": ["REQ-019", "SC-010", "CR-001"], "item": "JSON→MD 导出选项：四类记录可导出且内容与源一致；未导出不产生文件；导出留审计痕迹", "verify": "导出断言测试 + 文件系统检查 + audit.log 核对" },
+    { "rcId": "RC-018", "corresponds": ["REQ-020", "SC-011", "CR-002"], "item": "体验版变更流程：PreviewChange 记录完整性；触及场景的变更升级 CR；试用中替换须用户知悉；旧版保留供对比", "verify": "PreviewChange 断言测试 + 升级路径测试 + audit.log 核对" }
+  ]
+}

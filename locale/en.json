@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Software Factory",
+    "description": "Conversational five-stage software development pipeline (requirements, design, code, test, acceptance): machine gates, real-run evidence, preview delivery, governance loop. Sidebar dual-view panel + sf_* tools.",
+    "detail": "docs/DETAIL.md"
+  }
+}
