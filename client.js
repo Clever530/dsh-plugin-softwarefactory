@@ -1734,29 +1734,36 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main', key: PANEL_ID, locale: NS,
         }, Panel)), 'sf: main panel');
-        // 右侧边栏 tab（用户澄清 2026-12-26：需求提出者视图在右侧边栏加载显示）：
-        // 官方两段注册（dsh-client-ui-sidebar-right README「Extension seats」，documentpreview 为活例）：
-        // ① 类型声明 ctx.sidebarRightTabs.register（页类型：无 patterns、按 kind 打开；guide 入口卡供引导页打开）；
+        // 右侧边栏 tab（用户澄清 2026-12-26：需求提出者视图在右侧边栏加载显示；左侧边栏入口保留不动）：
+        // 官方两段注册（dsh-client-ui-sidebar-right README「Extension seats」）：
+        // ① 类型声明 ctx.sidebarRightTabs.register —— 必须在 apply 顶层调用：register() 会向调用方 fiber
+        //    追加 effect，包源码（src/client/index.ts）警告在 ctx.effect 内调用会「stalls browser boot with
+        //    no error at all」——2026-12-26 实测置于 ctx.effect 内致整插件激活挂起、左侧入口一并消失；
         // ② 主体注册到 keyed sidebar.right.pane.tab 槽（key=类型 id），复用 Panel 全视图（双视图+总览）。
+        // guide 入口契约（tab-registry.ts SidebarRightGuideEntry）：id + order（必填）+ title thunk。
         // ctx.sidebarRight/sidebarRightTabs 为 cordis Context 接口扩展（裸 ctx 属性，不在 Client Service 目录），
-        // 缺失时如实告警不静默；package.json inject 保证 sidebar-right 先于本插件加载。
-        ctx.effect(() => {
-          const tabs = dshCtx.sidebarRightTabs;
-          if (!tabs || typeof tabs.register !== 'function') {
-            console.warn('sf: sidebarRightTabs unavailable — right sidebar tab not registered');
-            return;
+        // 缺失/注册失败时如实告警不静默；package.json inject 保证 sidebar-right 先于本插件加载。
+        const tRight = ctx.locale.bind(NS);
+        let disposeRightType = null;
+        if (dshCtx.sidebarRightTabs && typeof dshCtx.sidebarRightTabs.register === 'function') {
+          try {
+            disposeRightType = dshCtx.sidebarRightTabs.register({
+              id: PANEL_ID,
+              kind: PANEL_ID,
+              title: () => tRight('panel'),
+              guide: [{ id: PANEL_ID, order: 0, title: () => tRight('panel') }],
+            });
+          } catch (err) {
+            console.warn('sf: sidebarRightTabs.register failed — right sidebar tab not registered:', err);
           }
-          const t = ctx.locale.bind(NS);
-          const disposeType = tabs.register({
-            id: PANEL_ID,
-            kind: PANEL_ID,
-            title: () => t('panel'),
-            guide: [{ id: PANEL_ID, title: t('panel') }],
-          });
+        } else {
+          console.warn('sf: sidebarRightTabs unavailable — right sidebar tab not registered');
+        }
+        ctx.effect(() => {
           const disposeBody = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
             name: 'sidebar.right.pane.tab', key: PANEL_ID,
           }, Panel));
-          return () => { disposeBody(); disposeType(); };
+          return () => { disposeBody(); if (disposeRightType) disposeRightType(); };
         }, 'sf: right sidebar tab');
       },
     };
