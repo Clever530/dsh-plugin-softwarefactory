@@ -1719,8 +1719,9 @@ window.__ModuleLoader__.load({
 
     return {
       // workspaces/uiWorkspace：项目跳转链路服务（2026-12-26 缺陷修复——此前未声明导致 ctx 服务不可见、跳转静默失败）。
-      // layout：项目跳转/新建/变更后打开 SF 面板（selectPanel，2026-12-26 缺陷修复 2）。
-      inject: ['slots', 'locale', 'workspaces', 'uiWorkspace', 'layout'],
+      // layout：面板导航几何动作。sidebarRight/sidebarRightTabs：右侧边栏导航面与 tab 类型注册表
+      // （cordis Context 接口扩展属性，受 inject 门控——未声明读取即抛错致激活失败，用户 console 实证）。
+      inject: ['slots', 'locale', 'workspaces', 'uiWorkspace', 'layout', 'sidebarRight', 'sidebarRightTabs'],
       apply(ctx) {
         dshCtx = ctx; // 项目选择/新建/变更跳转的 DSH 原生链路（workspaces/uiWorkspace）——设计 §3.7；
         // inject 声明保证两服务就绪后才激活（缺失=宿主异常，面板不激活而非静默失败）。
@@ -1741,10 +1742,11 @@ window.__ModuleLoader__.load({
         //    no error at all」——2026-12-26 实测置于 ctx.effect 内致整插件激活挂起、左侧入口一并消失；
         // ② 主体注册到 keyed sidebar.right.pane.tab 槽（key=类型 id），复用 Panel 全视图（双视图+总览）。
         // guide 入口契约（tab-registry.ts SidebarRightGuideEntry）：id + order（必填）+ title thunk。
-        // ctx.sidebarRight/sidebarRightTabs 为 cordis Context 接口扩展（裸 ctx 属性，不在 Client Service 目录）。
-        // inject 声明已回退（loader 层解析未验证，曾疑致 client 半不激活）→ 加载序无保证：sidebar-right
-        // 可能晚于本插件 apply。故类型注册用 effect 外顶层轮询重试（register() 追加 effect 到调用方 fiber，
-        // 定时器回调内无 effect 作用域，安全）；始终不可得时如实告警不静默、不拖垮激活。
+        // ctx.sidebarRight/sidebarRightTabs 为 cordis Context 接口扩展属性，受模块 inject 门控：
+        // 未声明 inject 时读取即抛 "cannot get property without inject"（用户 console 实证 2026-12-26，
+        // 曾致整插件激活失败、入口消失）。故模块 inject 声明二者 + package.json inject 保证加载序；
+        // 类型注册仍用 effect 外顶层轮询重试兜底（register() 追加 effect 到调用方 fiber，定时器回调内
+        // 无 effect 作用域，安全）；始终不可得时如实告警不静默、不拖垮激活。
         const tRight = ctx.locale.bind(NS);
         let disposeRightType = null;
         let rightTabDisposed = false;
