@@ -1,6 +1,6 @@
 # 软件工厂 SF（dsh-plugin-softwarefactory）详情文档
 
-版本：0.1.0（WI-001 S03 阶段交付）
+版本：0.1.0（WI-001 S03 阶段交付；CR-003 返工后含过程总览五模块）
 设计依据：《软件设计大纲》V0.3 + 设计说明 WI-001 v1.0（冻结）。本文档描述已实现行为与边界；与大纲冲突处以大纲为准。
 
 ## 1. 定位
@@ -24,7 +24,7 @@ src/domain      五态/产物编号/评审/变更 CR/追溯/配置基线发布/�
 src/executors   DialogueKit + S01~S05 阶段执行器                            依赖：core+templates
 src/runtime.ts  组合根（装配+门禁判定器接线）                                依赖：全部（顶层）
 src/quality     依赖扫描/数据拷贝/S03 准出自检                               依赖：core+templates+executors
-src/adapters/dsh DSH 宿主适配（10 工具+提示节+/sf 路由）                     依赖：core+domain+templates+storage+executors+runtime
+src/adapters/dsh DSH 宿主适配（10 工具+提示节+/sf 路由+过程总览聚合）          依赖：core+domain+templates+storage+executors+runtime
 ```
 
 - **零运行时依赖**：bundle 不携带任何 npm 依赖；`src/core`、`src/templates`、`src/storage`、`src/domain`、`src/executors` 不 import 任何 DSH/UI 包（REQ-015）。适配层经结构化接口消费宿主能力（`context.ts`），同样不 import DSH 包。
@@ -57,8 +57,9 @@ src/adapters/dsh DSH 宿主适配（10 工具+提示节+/sf 路由）           
 
 ## 5. 面板与 Host 路由
 
-- Client 侧：sidebar 面板（需求提出者视图）+ 主区域视图；经同源 `fetch('/sf/state')` 轮询投影（5s），`POST /sf/action` 执行用户动作（refresh/export-markdown/feedback/ack-preview/record-confirmation）。
+- Client 侧：sidebar 面板双视图（Q4）——**需求提出者视图**（不变）+ **过程总览**（工程视图扩展，CR-003/REQ-021~025；UI 定稿 `docs/过程总览-UI预览-v0.6.html`，用户确认）。经同源 `fetch('/sf/state')` 轮询投影（5s），`POST /sf/action` 执行用户动作（refresh/export-markdown/feedback/ack-preview/record-confirmation）；过程总览另经 `fetch('/sf/overview')` 取数（仅工程视图激活时轮询）。
 - Host 路由 `/sf`（auth required，owner 校验）：`GET /sf/state` 返回 `{stateVersion, initialized, workItems, pendingHumanNodes, gates, runs, reviews, changes, baselines, releases, previews, exportables, gaps}`；事件驱动 stateVersion 递增。
+- `GET /sf/overview`（`overview.ts` 聚合，只读）：过程总览五模块数据一次取齐——① 阶段产物五卡（需求卡/验收场景/设计说明/代码模块/回归检查单，Markdown 表格解析为结构化条目）② 追溯图（治理层/需求/场景/设计/代码/回归六列布局 + 结构派生边 ∪ TraceService links.jsonl；`graph-interaction.ts` 提供一跳/同向级联/下级全量交互语义的规范实现与测试）③ 基线（版本轴+纳入清单+相邻差异）④ 当前阶段（状态机横条+词条）⑤ 待办（待决定/待批 CR/待复查证据/环境缺口/未处理反馈/待补记，分组聚合）。旧证据（pendingReview）在图中聚合为「待复查」节点，不静默沿用（REQ-013）。
 - 工具与面板共享同一领域服务（一操作两调用方，逻辑只实现一次）。
 
 ## 6. 数据与审计
@@ -74,8 +75,8 @@ src/adapters/dsh DSH 宿主适配（10 工具+提示节+/sf 路由）           
 ```sh
 npm install          # devDependencies：typescript、vitest、@types/node（零运行时依赖）
 npm run build        # tsc → dist/ + 模板数据拷贝（copy-data）
-npm test             # vitest（15 文件 166 用例：状态机/门禁/预算/引擎/存储/五态/编号/导出/评审/CR/预览/执行器/依赖扫描/工具/路由/组合根）
-npm run check        # S03 准出自检：G-BUILD + G-RC009 依赖扫描 + G-MODEL 模型校验 + G-TESTS 自测聚合
+npm test             # vitest（17 文件 219 用例：状态机/门禁/预算/引擎/存储/五态/编号/导出/评审/CR/预览/执行器/依赖扫描/工具/路由/组合根 + 图交互语义 + 过程总览聚合）
+npm run check        # S03 准出自检：G-BUILD + G-RC009 依赖扫描 + G-MODEL 模型校验 + G-SC-COVERAGE（--scenarios 传入验收场景文件时派生期望集）+ G-TESTS 自测聚合
 ```
 
 ## 8. 安装与配置（DSH）
@@ -98,8 +99,8 @@ config:
 ## 9. 限制与已知缺口（M0 诚实声明）
 
 1. **DSH 实机 dogfooding 未做**：本阶段验证止于单测+静态自检+构建；面板交互、工具在真实会话中的表现、`/sf` 路由鉴权行为待安装后验证。
-2. **面板为精简实现**：手写单文件浏览器模块（无框架），覆盖需求提出者视图核心动作；完整 UI 细节后续阶段迭代。
+2. **面板为手写单文件浏览器模块**（无框架、零依赖）：需求提出者视图覆盖核心动作；过程总览五模块按 v0.6 定稿实现（布局/交互/文案），实机 dogfooding 待 S05 前验证。
 3. **GitService/BuildRunner 依赖宿主环境**：git/npm 未注入时相应能力如实降级（基线 git tag 标注 pending、构建门禁 unverified+缺口），不伪造证据。
 4. **预算数值上限**：WI-001 期间按 Q6 override 执行（数值上限暂停、红线仍生效、budgetUsed 续记）。
 5. **场景定义 M0 占位**：验收场景完整定义（前置/操作/预期/验证方法）由 S04 执行器草稿提供；产物侧冻结表与工具联动后续阶段打通。
-6. **追溯图**：links.jsonl 追加式边+漂移告警已实现；可视化视图未含。
+6. **追溯图**：links.jsonl 追加式边+漂移告警已实现；过程总览含可视化模块（手写 SVG 渲染，REQ-022 零依赖）；S04 阶段将补 SC-012~016/RC-019~022 的场景化测试覆盖。
