@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FileStorageAdapter } from '../../storage/file-storage.js';
 import type { WorkItem } from '../../core/types.js';
-import { buildWorkspaceData, computeActiveDomains, computeDisplayOrder, type WorkspaceModule } from './workspace.js';
+import { buildWorkspaceData, computeActiveDomains, computeDisplayOrder, deriveDomainsFromTargets, type WorkspaceModule } from './workspace.js';
 
 const tempRoots: string[] = [];
 
@@ -146,5 +146,27 @@ describe('computeActiveDomains / computeDisplayOrder（REQ-035 变更域排序�
       { id: 'change', label: 'ch', visible: true, state: 'ok', actions: [] },
     ];
     expect(computeDisplayOrder(modules, 'code', [])).toEqual(['code', 'requirement', 'change']);
+  });
+});
+
+describe('deriveDomainsFromTargets（变更域自动识别——用户指令 2026-12-26：读取变更单自动识别，无需人工勾选）', () => {
+  it('CR-005 富记录 targets（产物+代码）→ requirement/design/code 并集按流程序', () => {
+    expect(deriveDomainsFromTargets([
+      { type: 'artifact', id: '需求卡-WI-001', version: 'v1.4' },
+      { type: 'artifact', id: '验收场景-WI-001', version: 'v1.4' },
+      { type: 'artifact', id: '设计说明-WI-001', version: 'v1.2' },
+      { type: 'code', id: 'sf-domain/ArtifactService + sf-adapters-dsh 读层 + 迁移脚本' },
+    ])).toEqual(['requirement', 'design', 'code']);
+  });
+  it('字符串目标（产物名前缀）与阶段目标映射', () => {
+    expect(deriveDomainsFromTargets(['需求卡-WI-001', '测试记录-WI-001'])).toEqual(['requirement', 'test']);
+    expect(deriveDomainsFromTargets([{ type: 'stage', id: 'S04' }])).toEqual(['test']);
+    expect(deriveDomainsFromTargets(['验收记录-WI-001'])).toEqual(['acceptance']);
+    expect(deriveDomainsFromTargets(['src/core/engine.ts'])).toEqual(['code']);
+  });
+  it('无目标/未知目标 → 空（显式 domains 优先由读取层保证）', () => {
+    expect(deriveDomainsFromTargets(undefined)).toEqual([]);
+    expect(deriveDomainsFromTargets(['unknown-target'])).toEqual([]);
+    expect(deriveDomainsFromTargets([])).toEqual([]);
   });
 });

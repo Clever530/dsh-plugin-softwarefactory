@@ -81,15 +81,39 @@ function resolveNpmExe(config?: SfPluginConfig): string | undefined {
 
 export function apply(ctx: DshPluginContext, config?: SfPluginConfig): void {
   const projectRoot = resolveProjectRoot(config);
-  const runtimePromise: Promise<SfRuntime> = createSfRuntime({
-    projectRoot,
-    gitExe: resolveGitExe(config),
-    npmExe: resolveNpmExe(config),
+  const gitExe = resolveGitExe(config);
+  const npmExe = resolveNpmExe(config);
+  const runtimeOptions = {
+    gitExe,
+    npmExe,
     mainBranch: config?.mainBranch,
     mode: config?.mode,
     actor: 'sf-adapter',
     role: 'agent(dsh-adapter)',
-  });
+  };
+  const runtimePromise: Promise<SfRuntime> = createSfRuntime({ projectRoot, ...runtimeOptions });
+  // 项目感知路由（2026-12-26 用户缺陷修复）：已登记项目的 /sf/* 数据按 projectId 解析到对应工程根。
+  // 缓存按解析后绝对路径复用运行时；未知/不可用项目由路由层返回 404（不静默回退主工程）。
+  const projectRuntimeCache = new Map<string, Promise<SfRuntime>>();
+  const resolveProjectRuntime = async (projectId: string): Promise<SfRuntime | null> => {
+    const primary = await runtimePromise;
+    const meta = await primary.storage.readJson<Record<string, unknown>>('sf.json').catch(() => null);
+    const primaryId = String(meta?.data?.projectId ?? 'current');
+    if (projectId === primaryId) return primary;
+    const record = await primary.projects.list()
+      .then(list => list.find(project => project.projectId === projectId))
+      .catch(() => undefined);
+    if (!record) return null;
+    const root = path.resolve(record.rootPath);
+    if (!existsSync(path.join(root, 'sf.json'))) return null;
+    let cached = projectRuntimeCache.get(root);
+    if (!cached) {
+      cached = createSfRuntime({ projectRoot: root, ...runtimeOptions });
+      cached.catch(() => projectRuntimeCache.delete(root));
+      projectRuntimeCache.set(root, cached);
+    }
+    return cached;
+  };
   const effect = ctx.effect ?? ((fn: () => void | (() => void)) => { fn(); });
 
   effect(() => {
@@ -121,7 +145,7 @@ export function apply(ctx: DshPluginContext, config?: SfPluginConfig): void {
       kind: 'prefix',
       path: '/sf',
       auth: 'required',
-      handler: (req, res, peer) => handleRequest(runtimePromise, req, res, peer),
+      handler: (req, res, peer) => handleRequest(runtimePromise, req, res, peer, resolveProjectRuntime),
     });
     return () => {
       unsubscribe?.();

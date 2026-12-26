@@ -105,14 +105,14 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
   // ---------- sf_project ----------
   tools.push({
     name: 'sf_project',
-    description: 'SF 项目：初始化（sf.json）、状态总览、工程数据可迁移导出（默认排除私聊/凭据/敏感日志）、项目登记（CR-004/REQ-026：列表/新建/选择——新建=工作区根下建目录+初始化+登记，选择=更新 lastOpenedAt；工作区/会话切换由 Client DSH 原生链路完成）。',
+    description: 'SF 项目：初始化（sf.json）、状态总览、工程数据可迁移导出（默认排除私聊/凭据/敏感日志）、项目登记（CR-004/REQ-026：列表/新建/选择/删除——新建=工作区根下建目录+初始化+登记，选择=更新 lastOpenedAt，删除=仅注销登记保留磁盘文件；工作区/会话切换由 Client DSH 原生链路完成）。',
     parameters: schema({
-      action: { type: 'string', enum: ['init', 'status', 'export', 'list-projects', 'create-project', 'select-project'], description: 'init=初始化项目元信息；status=项目与工作项总览；export=可迁移导出；list-projects=项目登记列表；create-project=新建项目（工作区根下）；select-project=项目选择' },
+      action: { type: 'string', enum: ['init', 'status', 'export', 'list-projects', 'create-project', 'select-project', 'delete-project'], description: 'init=初始化项目元信息；status=项目与工作项总览；export=可迁移导出；list-projects=项目登记列表；create-project=新建项目（工作区根下）；select-project=项目选择；delete-project=注销项目登记（磁盘文件保留）' },
       name: { type: 'string', description: 'init：项目名称；create-project：新项目名' },
       processModel: { type: 'string', description: 'init：过程模型 id（默认 waterfall-5）' },
       mode: { type: 'string', enum: ['exploration', 'standard', 'rigorous'], description: 'init：生产模式' },
       targetDir: { type: 'string', description: 'export：导出目录（缺省=临时目录 sf-export-<ts>）' },
-      projectId: { type: 'string', description: 'select-project：项目 id' },
+      projectId: { type: 'string', description: 'select-project/delete-project：项目 id' },
       dialogRef: { type: 'string', description: '对话来源引用（审计）' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
@@ -125,8 +125,13 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       if (input.action === 'create-project') {
         if (!input.name) return { ok: false, error: 'validation', message: 'create-project 需要 name' };
         try {
-          const project = await runtime.projects.create({ name: input.name, dialogRef: input.dialogRef });
-          return { ok: true, project, next: 'Client 经 DSH 原生链路 workspaces.create({path})+startSession 开启绑定工作区的新对话（目录骨架已建）' };
+          const { project, created } = await runtime.projects.create({ name: input.name, dialogRef: input.dialogRef });
+          return {
+            ok: true, project, created,
+            next: created
+              ? 'Client 经 DSH 原生链路 workspaces.create({path})+startSession 开启绑定工作区的新对话（目录骨架已建）'
+              : '同名项目已存在——已关联既有项目（未重复创建）；Client 跳转至该项目工作区',
+          };
         } catch (err) {
           return { ok: false, error: 'validation', message: String(err instanceof Error ? err.message : err) };
         }
@@ -136,6 +141,15 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
         try {
           const project = await runtime.projects.select(input.projectId, input.dialogRef);
           return { ok: true, project, next: 'Client 经 DSH 原生链路切换工作区与会话' };
+        } catch (err) {
+          return { ok: false, error: 'validation', message: String(err instanceof Error ? err.message : err) };
+        }
+      }
+      if (input.action === 'delete-project') {
+        if (!input.projectId) return { ok: false, error: 'validation', message: 'delete-project 需要 projectId' };
+        try {
+          await runtime.projects.remove(input.projectId, input.dialogRef);
+          return { ok: true, removed: input.projectId, note: '仅注销登记记录；磁盘项目文件保留（REQ-017 红线：不删除真实数据）' };
         } catch (err) {
           return { ok: false, error: 'validation', message: String(err instanceof Error ? err.message : err) };
         }

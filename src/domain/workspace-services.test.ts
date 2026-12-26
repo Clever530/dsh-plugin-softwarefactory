@@ -32,7 +32,8 @@ describe('ProjectRegistry（CR-004/REQ-026）', () => {
     const root = makeRoot();
     const storage = new FileStorageAdapter(root);
     const registry = new ProjectRegistry(storage, new EventBus(), { projectRoot: root, now: () => '2026-12-26T16:00:00.000Z' });
-    const record = await registry.create({ name: '演示项目', dialogRef: 'conv:test' });
+    const { project: record, created } = await registry.create({ name: '演示项目', dialogRef: 'conv:test' });
+    expect(created).toBe(true);
     expect(record.projectId).toBe('演示项目');
     expect(record.rootPath).toBe(path.join(root, '演示项目'));
     // 目录骨架（sf.json/process/artifacts/exports/dialogue/docs）。
@@ -61,18 +62,21 @@ describe('ProjectRegistry（CR-004/REQ-026）', () => {
       .rejects.toThrow(ValidationError);
   });
 
-  it('create：同名冲突 → slug 后缀；select：lastOpenedAt 更新+审计；未知 id 拒绝', async () => {
+  it('create：同名 → 关联既有项目（不重复创建）；select：lastOpenedAt 更新+审计；未知 id 拒绝', async () => {
     const root = makeRoot();
     const storage = new FileStorageAdapter(root);
     const registry = new ProjectRegistry(storage, new EventBus(), { projectRoot: root, now: () => '2026-12-26T16:00:00.000Z' });
     const first = await registry.create({ name: '同名项目' });
+    expect(first.created).toBe(true);
+    expect(first.project.projectId).toBe('同名项目');
+    // 同名关联（用户缺陷修复 2）：再次以同名创建不产生重复项目，返回既有项目（created=false）。
     const second = await registry.create({ name: '同名项目' });
-    expect(first.projectId).toBe('同名项目');
-    expect(second.projectId).toBe('同名项目-2');
-    // rootPath 跟随最终 projectId（同名不同目录——缺陷修复验证：原实现死循环挂起）。
-    expect(second.rootPath).toBe(path.join(root, '同名项目-2'));
-    expect(first.rootPath).not.toBe(second.rootPath);
-    const selected = await registry.select('同名项目-2', 'conv:select');
+    expect(second.created).toBe(false);
+    expect(second.project.projectId).toBe('同名项目');
+    expect(second.project.rootPath).toBe(first.project.rootPath);
+    // 登记表仍只有一条（未重复登记）。
+    expect(await registry.list()).toHaveLength(1);
+    const selected = await registry.select('同名项目', 'conv:select');
     expect(selected.lastOpenedAt).toBe('2026-12-26T16:00:00.000Z');
     await expect(registry.select('不存在')).rejects.toThrow(ValidationError);
     const auditText = readFileSync(path.join(root, 'process', 'audit.log'), 'utf8');
@@ -86,9 +90,56 @@ describe('ProjectRegistry（CR-004/REQ-026）', () => {
     expect(await registry.list()).toEqual([]);
   });
 
-  it("projectSlug：非字母数字转 '-'，空名回退 project", () => {
-    expect(projectSlug('My Project!')).toBe('My-Project');
-    expect(projectSlug('  ')).toBe('project');
+  it('remove：仅注销登记（磁盘文件保留，REQ-017 红线）+ 审计 + 未知 id 拒绝', async () => {
+    const root = makeRoot();
+    const storage = new FileStorageAdapter(root);
+    const registry = new ProjectRegistry(storage, new EventBus(), { projectRoot: root, now: () => '2026-12-26T16:00:00.000Z' });
+    const { project: record } = await registry.create({ name: '删除项目', dialogRef: 'conv:del' });
+    await registry.remove(record.projectId, 'conv:del');
+    expect(await registry.list()).toHaveLength(0);
+    // 红线：注销登记不删除真实数据——项目目录与磁盘文件保留。
+    expect(existsSync(path.join(root, '删除项目', 'sf.json'))).toBe(true);
+    const auditText = readFileSync(path.join(root, 'process', 'audit.log'), 'utf8');
+    expect(auditText).toContain('project.remove');
+    await expect(registry.remove('不存在')).rejects.toThrow(ValidationError);
+  });
+
+  it('projectSlug：保持原有名称（含空格等合法字符），非法名如实抛错', () => {
+    // 用户缺陷修复 3：空格等合法字符原样保留，不再连字符化。
+    expect(projectSlug('My Project')).toBe('My Project');
+    expect(projectSlug('  Software Factory  ')).toBe('Software Factory');
+    expect(projectSlug('演示项目')).toBe('演示项目');
+    // 不满足目录名 / DSH 工作区起名要求的名称如实拒绝（不静默改写）。
+    expect(() => projectSlug('  ')).toThrow(ValidationError);
+    expect(() => projectSlug('My:Project')).toThrow(ValidationError);
+    expect(() => projectSlug('CON')).toThrow(ValidationError);
+    expect(() => projectSlug('Trailing.')).toThrow(ValidationError);
+  });
+
+  it('create：项目名称带空格 → 保持原名（projectId/目录均含空格，用户缺陷修复 3）', async () => {
+    const root = makeRoot();
+    const storage = new FileStorageAdapter(root);
+    const registry = new ProjectRegistry(storage, new EventBus(), { projectRoot: root, now: () => '2026-12-26T16:00:00.000Z' });
+    const { project: record, created } = await registry.create({ name: 'Software Factory' });
+    expect(created).toBe(true);
+    expect(record.projectId).toBe('Software Factory');
+    expect(record.name).toBe('Software Factory');
+    expect(record.rootPath).toBe(path.join(root, 'Software Factory'));
+    expect(existsSync(path.join(root, 'Software Factory', 'sf.json'))).toBe(true);
+  });
+
+  it('remove：可连续删除全部项目至 0（用户缺陷修复 1）', async () => {
+    const root = makeRoot();
+    const storage = new FileStorageAdapter(root);
+    const registry = new ProjectRegistry(storage, new EventBus(), { projectRoot: root, now: () => '2026-12-26T16:00:00.000Z' });
+    await registry.create({ name: '项目甲' });
+    await registry.create({ name: '项目乙' });
+    await registry.create({ name: 'Software Factory' });
+    expect(await registry.list()).toHaveLength(3);
+    for (const record of await registry.list()) {
+      await registry.remove(record.projectId, 'conv:del');
+    }
+    expect(await registry.list()).toHaveLength(0);
   });
 });
 

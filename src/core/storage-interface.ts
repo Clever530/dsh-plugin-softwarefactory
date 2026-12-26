@@ -69,6 +69,8 @@ export const AUDIT_ACTIONS = {
   projectInit: 'project.init',
   projectCreate: 'project.create',
   projectSelect: 'project.select',
+  projectRemove: 'project.remove',
+  openCodeDir: 'workspace.open-code-dir',
   materialDenied: 'material.denied',
   materialExpansion: 'material.expansion',
 } as const;

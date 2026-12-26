@@ -16,8 +16,10 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-plugin-softwarefactory';
     const PANEL_ID = 'software-factory';
 
-    // DSH Client 上下文（apply 捕获）——新建项目/项目选择原生链路（设计 §3.7，2026-12-26T15:44 cordis_inspect 核实）：
-    // ctx.workspaces.create({path}) → ctx.uiWorkspace.startSession/openWorkspace/connectWorkspace；不可用时优雅降级（服务端登记已生效）。
+    // DSH Client 上下文（apply 捕获）——项目选择/新建/变更跳转原生链路（设计 §3.7；2026-12-26 cordis_inspect 核实）：
+    // ctx.workspaces.create({path}) 登记/解析工作区 → ctx.uiWorkspace.openWorkspace 跳转（选择/新建项目）
+    // 或 connectWorkspace+openSession 开启新对话（变更）。workspaces/uiWorkspace 已列入插件 inject 声明；
+    // 服务缺失/调用失败时如实提示（用户指令 2026-12-26 缺陷修复——此前静默降级导致「不跳转」无感知）。
     let dshCtx = null;
 
     const DICT = {
@@ -94,10 +96,21 @@ window.__ModuleLoader__.load({
         ovTraceHint: '点击节点查看关联（一跳高亮，可级联/下级全量）；基线纳入关联为淡线（选中基线点亮）。',
         // 需求提出者工作区（CR-004/REQ-026~036；预览 v0.2）
         wsTitle: '需求提出者工作区',
-        wsCurrentProject: '当前项目',
+        // 项目下拉标签（用户指令 2026-12-26 缺陷修复 3）：仅列登记表项目，不存在「当前项目」选项。
+        wsProjectsLabel: '项目',
         wsNewProject: '＋ 新建项目',
         wsProjectNamePlaceholder: '新项目名（工作区根下创建→登记→自动开启新对话）',
         wsCreateProject: '创建',
+        wsNavJumped: '已跳转至项目工作区',
+        wsNavCreated: '已创建项目工作区并开启新对话',
+        wsNavAssociated: '名称已存在——已关联到该项目并跳转（未重复创建）',
+        wsNavChange: '已在项目工作区开启新对话——请在此对话中描述变更',
+        // 对话执行操作跳转（用户指令 2026-12-26 缺陷修复 3）：生成/修改/测试/验收等写操作经对话完成。
+        wsNavDialogue: '已跳转至项目工作区——请在对话中描述要执行的操作',
+        wsNavFail: '工作区跳转失败：',
+        wsNoCurrentProject: '尚无项目——请先新建或选择项目',
+        wsCodeDirLabel: '代码目录：',
+        wsCodeDirFail: '打开代码目录失败：',
         wsFlowPosition: '流程位置',
         wsSortMode: '排序',
         wsSortNormal: '常态',
@@ -105,7 +118,6 @@ window.__ModuleLoader__.load({
         wsChangeDomains: '变更域',
         wsNotStarted: '未进行',
         wsStateOk: '可用',
-        wsStateGone: '入口已消失',
         wsStateNone: '未开始',
         wsStatePending: '进行中',
         wsMaterialMatrix: '资料调用权限矩阵（REQ-036 · Q9/Q10 已裁决版）',
@@ -118,12 +130,18 @@ window.__ModuleLoader__.load({
         wsZoomClose: '✕ 关闭',
         wsZoomLoading: '读取产物…',
         wsZoomEmpty: '该阶段暂无产物',
-        wsChangeDomainsTitle: '变更域设置（REQ-035 排序依据）',
-        wsChangeDomainsNone: '暂无 CR——变更经工作区新建对话发起（⑥ 变更模块）。',
-        wsChangeDomainsSave: '保存变更域',
         wsDialogueHint: '生成/修改/测试等写操作经对话完成（单写者调度 REQ-016）；左侧对话为 DSH 原生会话视图。',
         wsWorkspaceError: '工作区读取失败：',
         wsNoWorkspace: '宿主未提供 /sf/workspace 路由（请更新插件版本后重载窗口）。',
+        // 2026-12-26 用户指令：删除项目/工程视图式展开卡/审核内容查看
+        wsDeleteProject: '删除',
+        wsDeleteConfirm: '确认删除登记？仅移除登记记录，磁盘项目文件保留。',
+        wsDeleteCancel: '取消',
+        wsDeleteDone: '已删除项目登记（磁盘文件保留）',
+        wsCollapseCard: '收起简洁版',
+        wsFullDoc: '全文档缩放',
+        wsDecideView: '查看审核内容',
+        wsExpandLoading: '读取工程视图数据…',
       },
       en: {
         panel: 'Software Factory',
@@ -197,10 +215,21 @@ window.__ModuleLoader__.load({
         ovTraceHint: 'Click a node to inspect links (1-hop highlight, cascade / all-downstream available); baseline inclusion links render faint (lit when the baseline is selected).',
         // Requester workspace (CR-004/REQ-026~036; preview v0.2)
         wsTitle: 'Requester workspace',
-        wsCurrentProject: 'Current project',
+        // Project dropdown label (user directive 2026-12-26 defect fix 3): registry projects only; no "current project" option.
+        wsProjectsLabel: 'Projects',
         wsNewProject: '+ New project',
         wsProjectNamePlaceholder: 'New project name (created under workspace root → registered → new conversation)',
         wsCreateProject: 'Create',
+        wsNavJumped: 'Jumped to the project workspace',
+        wsNavCreated: 'Project workspace created; new conversation opened',
+        wsNavAssociated: 'Name already exists — linked to that project and jumped (no duplicate created)',
+        wsNavChange: 'New conversation opened in the project workspace — describe the change there',
+        // Dialogue-executed operations jump (user directive 2026-12-26 defect fix 3): generate/modify/test/accept writes run via dialogue.
+        wsNavDialogue: 'Jumped to the project workspace — describe the operation in the conversation',
+        wsNavFail: 'Workspace navigation failed: ',
+        wsNoCurrentProject: 'No projects yet — create or select one first',
+        wsCodeDirLabel: 'Code directory: ',
+        wsCodeDirFail: 'Open code directory failed: ',
         wsFlowPosition: 'Flow position',
         wsSortMode: 'Order',
         wsSortNormal: 'Normal',
@@ -208,7 +237,6 @@ window.__ModuleLoader__.load({
         wsChangeDomains: 'Change domains',
         wsNotStarted: 'Not started',
         wsStateOk: 'Available',
-        wsStateGone: 'Entry consumed',
         wsStateNone: 'Not started',
         wsStatePending: 'In progress',
         wsMaterialMatrix: 'Material access matrix (REQ-036 · Q9/Q10 ruled)',
@@ -221,25 +249,49 @@ window.__ModuleLoader__.load({
         wsZoomClose: '✕ Close',
         wsZoomLoading: 'Loading artifacts…',
         wsZoomEmpty: 'No artifacts in this stage',
-        wsChangeDomainsTitle: 'Change domains (REQ-035 ordering basis)',
-        wsChangeDomainsNone: 'No CR yet — changes start via a new workspace conversation (module ⑥).',
-        wsChangeDomainsSave: 'Save domains',
         wsDialogueHint: 'Generate/modify/test writes happen via dialogue (single-writer REQ-016); left pane is the DSH native session view.',
         wsWorkspaceError: 'Workspace fetch failed: ',
         wsNoWorkspace: 'Host does not serve /sf/workspace (update the plugin and reload the window).',
+        wsDeleteProject: 'Delete',
+        wsDeleteConfirm: 'Remove this registration? Only the registry record is removed; project files on disk are kept.',
+        wsDeleteCancel: 'Cancel',
+        wsDeleteDone: 'Project registration removed (files kept on disk)',
+        wsCollapseCard: 'Collapse',
+        wsFullDoc: 'Full document',
+        wsDecideView: 'Review content',
+        wsExpandLoading: 'Loading engineering view data…',
       },
     };
 
-    async function fetchState() {
-      const res = await fetch(API + '/state', { headers: { accept: 'application/json' } });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+    // 项目感知（2026-12-26 用户缺陷修复 3/4）：GET 路由统一带 ?project=<projectId>——需求提出者视图/工程视图共用激活项目。
+    function projectQuery(projectId) {
+      return projectId ? '?project=' + encodeURIComponent(projectId) : '';
+    }
+
+    // 404 响应判别（用户指令 2026-12-26 缺陷修复 2/3）：unknown-project=激活项目不可解析（如登记已删除）→
+    // 调用方自愈切回主工程；其余 404 保持 NO_ROUTE 语义（宿主路由缺失）。
+    async function responseError(res) {
+      if (res.status !== 404) return 'HTTP ' + res.status;
+      try {
+        const body = await res.json();
+        if (body && body.error === 'unknown-project') return 'unknown-project';
+      } catch { /* 404 非 JSON 响应 → NO_ROUTE */ }
+      return 'NO_ROUTE';
+    }
+
+    function isUnknownProjectError(err) {
+      return String(err && err.message ? err.message : err) === 'unknown-project';
+    }
+
+    async function fetchState(projectId) {
+      const res = await fetch(API + '/state' + projectQuery(projectId), { headers: { accept: 'application/json' } });
+      if (!res.ok) throw new Error(await responseError(res));
       return res.json();
     }
 
-    async function fetchOverview() {
-      const res = await fetch(API + '/overview', { headers: { accept: 'application/json' } });
-      if (res.status === 404) throw new Error('NO_ROUTE');
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+    async function fetchOverview(projectId) {
+      const res = await fetch(API + '/overview' + projectQuery(projectId), { headers: { accept: 'application/json' } });
+      if (!res.ok) throw new Error(await responseError(res));
       return res.json();
     }
 
@@ -253,15 +305,14 @@ window.__ModuleLoader__.load({
     }
 
     // 需求提出者工作区（CR-004）：/sf/workspace 只读聚合 + /sf/artifact 查看视图内容源。
-    async function fetchWorkspace() {
-      const res = await fetch(API + '/workspace', { headers: { accept: 'application/json' } });
-      if (res.status === 404) throw new Error('NO_ROUTE');
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+    async function fetchWorkspace(projectId) {
+      const res = await fetch(API + '/workspace' + projectQuery(projectId), { headers: { accept: 'application/json' } });
+      if (!res.ok) throw new Error(await responseError(res));
       return res.json();
     }
 
-    async function fetchArtifact(stage) {
-      const res = await fetch(API + '/artifact?stage=' + encodeURIComponent(stage), { headers: { accept: 'application/json' } });
+    async function fetchArtifact(stage, projectId) {
+      const res = await fetch(API + '/artifact?stage=' + encodeURIComponent(stage) + projectQuery(projectId), { headers: { accept: 'application/json' } });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }
@@ -496,6 +547,12 @@ window.__ModuleLoader__.load({
       '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:8px; padding:10px; }',
       '.sf-ws-filetabs { display:flex; gap:6px; flex-wrap:wrap; }',
       '.sf-ws-check { display:flex; gap:6px; align-items:center; font-size:12px; }',
+      '.sf-ws-navmsg { font-size:12px; border-radius:8px; padding:4px 10px; }',
+      '.sf-ws-navmsg[data-ok="1"] { color:#059669; border:1px solid rgba(52,211,153,.5); }',
+      '.sf-ws-navmsg[data-ok="0"] { color:rgb(248,113,113); border:1px solid rgba(248,113,113,.5); }',
+      // 2026-12-26 用户指令：删除按钮/工程视图式展开卡头部动作区
+      '.sf-ws-delete:hover { border-color:rgba(248,113,113,.6); color:rgb(248,113,113); }',
+      '.sf-ws-head-actions { display:flex; gap:6px; margin-left:auto; }',
     ].join('\n');
 
     function SfIcon() {
@@ -535,8 +592,10 @@ window.__ModuleLoader__.load({
     // ================= 需求提出者工作区（CR-004/REQ-026~036；预览 v0.2 布局；数据 = /sf/workspace 只读派生） =================
 
     const WS_MODULE_NUM = { requirement: '①', design: '②', code: '③', test: '④', acceptance: '⑤', change: '⑥' };
-    // 查看动作 → 阶段（/sf/artifact 内容源）；变更域弹窗由 ⑥ 变更模块触发。
-    const WS_VIEW_STAGE = { 'req-view': 'S01', 'design-view': 'S02', 'code-view': 'S03', 'test-cases-view': 'S04', 'test-results': 'S04' };
+    // 查看动作 → 阶段（/sf/artifact 内容源）。代码生成结果不走产物弹窗——点击跳转代码目录（用户指令 2026-12-26）。
+    const WS_VIEW_STAGE = { 'req-view': 'S01', 'design-view': 'S02', 'test-cases-view': 'S04', 'test-results': 'S04' };
+    // 模块 → 工程视图式展开卡阶段（用户指令 2026-12-26 功能1：查看按钮=卡片转类工程视图设计）。
+    const WS_MODULE_STAGE = { requirement: 'S01', design: 'S02', test: 'S04' };
     const WHITELIST_LABELS = {
       'initial-chat': '初始聊天', requirement: '需求', design: '设计', code: '代码',
       preview: '体验版', feedback: '反馈', cr: 'CR', baseline: '基线', history: '历史',
@@ -563,11 +622,11 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = React.useState(0);
       React.useEffect(() => {
         let stopped = false;
-        fetchArtifact(props.stage)
+        fetchArtifact(props.stage, props.projectId)
           .then(data => { if (!stopped) { setFiles(data.files || []); setError(null); } })
           .catch(err => { if (!stopped) setError(String(err && err.message ? err.message : err)); });
         return () => { stopped = true; };
-      }, [props.stage]);
+      }, [props.stage, props.projectId]);
       const file = files && files.length > 0 ? files[Math.min(selected, files.length - 1)] : null;
       const type = file ? exportTypeOf(file.name) : null;
       return h('div', { className: 'sf-ws-modal-mask', onClick: props.onClose },
@@ -596,109 +655,204 @@ window.__ModuleLoader__.load({
                   h('pre', { style: { fontSize: (13 * zoom / 100) + 'px' } }, file.markdown || t('wsZoomEmpty')))));
     }
 
-    /** 变更域设置（REQ-035）：勾选域 → CR.domains → 服务端重排序（保存后工作区重读）。 */
-    function ChangeDomainsModal(props) {
-      const t = props.t;
-      const active = (props.changes || []).filter(c => c.status !== 'closed' && c.status !== 'rejected' && c.status !== 'cancelled');
-      const [crId, setCrId] = React.useState(active.length > 0 ? active[0].crId : '');
-      const [domains, setDomains] = React.useState([]);
-      const options = ['requirement', 'design', 'code', 'test', 'acceptance'];
-      const toggle = id => setDomains(prev => (prev.includes(id) ? prev.filter(d => d !== id) : prev.concat(id)));
-      return h('div', { className: 'sf-ws-modal-mask', onClick: props.onClose },
-        h('div', { className: 'sf-ws-modal', onClick: ev => ev.stopPropagation() },
-          h('div', { className: 'sf-ws-modal-head' },
-            h('span', { className: 'sf-ws-modal-title' }, t('wsChangeDomainsTitle')),
-            h('button', { className: 'sf-btn', onClick: props.onClose }, t('wsZoomClose'))),
-          active.length === 0 ? h('div', { className: 'sf-dim' }, t('wsChangeDomainsNone')) :
-            h(React.Fragment, null,
-              h('div', { className: 'sf-ws-bar' },
-                h('select', { value: crId, onChange: ev => setCrId(ev.target.value) },
-                  active.map(c => h('option', { key: c.crId, value: c.crId }, c.crId, ' · ', c.title, ' · ', c.status)))),
-              h('div', { className: 'sf-ws-actions' },
-                options.map(id => h('label', { key: id, className: 'sf-ws-check' },
-                  h('input', { type: 'checkbox', checked: domains.includes(id), onChange: () => toggle(id) }),
-                  WHITELIST_LABELS[id] || id))),
-              h('div', { className: 'sf-ws-actions' },
-                h('button', {
-                  className: 'sf-btn', disabled: props.busy || !crId,
-                  onClick: async () => { await props.onAction('set-cr-domains', { crId: crId, domains: domains }); props.onClose(); },
-                }, t('wsChangeDomainsSave'))))));
-    }
-
     /** 需求提出者工作区主视图（设计 §3.7；预览 v0.2——演示控制项不随产品发布）。 */
     function WorkspaceView(props) {
       const ws = props.workspace;
       const t = props.t;
       const onAction = props.onAction;
+      const projectId = props.projectId || '';
       const [zoomStage, setZoomStage] = React.useState(null);
-      const [showDomains, setShowDomains] = React.useState(false);
       const [newName, setNewName] = React.useState('');
-      const [projMsg, setProjMsg] = React.useState(null);
+      const [navMsg, setNavMsg] = React.useState(null);
+      const [confirmDelete, setConfirmDelete] = React.useState(false);
+      // 工程视图式展开卡（用户指令 2026-12-26 功能1）：查看按钮→卡片转换；收起→简洁版。
+      const [expandedId, setExpandedId] = React.useState(null);
+      const [overview, setOverview] = React.useState(null);
+      const [overviewError, setOverviewError] = React.useState(null);
+      const [expOpenCode, setExpOpenCode] = React.useState(null);
       if (!ws) return h('div', { className: 'sf-dim' }, t('wsZoomLoading'));
       const modulesById = {};
       for (const m of ws.modules || []) modulesById[m.id] = m;
       const hidden = (ws.modules || []).filter(m => !m.visible);
-      const stateLabels = { ok: t('wsStateOk'), gone: t('wsStateGone'), none: t('wsStateNone'), pending: t('wsStatePending') };
+      // gone（有效期已过）不展示状态提示——按钮已消失即足（用户指令 2026-12-26：「入口已消失」无需提示）。
+      const stateLabels = { ok: t('wsStateOk'), none: t('wsStateNone'), pending: t('wsStatePending') };
       const items = (props.state && props.state.workItems) || [];
       const currentWi = items.length > 0 ? items[items.length - 1] : null;
 
-      // 新建项目（REQ-026/SC-017）：服务端建目录骨架+登记 → DSH 原生链路开启绑定工作区的新对话。
+      // DSH 原生工作区链路（设计 §3.7；2026-12-26 cordis_inspect 核实 + 缺陷修复：失败如实提示不静默）。
+      const ensureProjectWorkspace = async (rootPath) => {
+        if (!dshCtx || !dshCtx.workspaces || typeof dshCtx.workspaces.create !== 'function') {
+          throw new Error('宿主工作区服务不可用（workspaces）——请更新插件后重载窗口');
+        }
+        if (!dshCtx.uiWorkspace) throw new Error('宿主工作区导航服务不可用（uiWorkspace）——请重载窗口');
+        const view = await dshCtx.workspaces.create({ path: rootPath });
+        const wsId = view && view.workspaceId;
+        if (!wsId) throw new Error('工作区登记未返回 workspaceId');
+        return wsId;
+      };
+      const reportNav = async (navigate, okText) => {
+        try {
+          await navigate();
+          setNavMsg({ text: okText, ok: true });
+          return true;
+        } catch (err) {
+          console.warn('sf: workspace navigation failed:', err);
+          setNavMsg({ text: t('wsNavFail') + String(err && err.message ? err.message : err), ok: false });
+          return false;
+        }
+      };
+
+      // DSH 原生面板链路（用户指令 2026-12-26 缺陷修复 1/2/3）：项目跳转/新建/变更后打开 SF 面板并切需求提出者视图。
+      // openWorkspace 的 replaceMain 收尾 selectPanel(null)（回会话视图），故导航完成后须再选回 SF 面板；
+      // panelInfo 校验 + 重试防异步导航覆盖选择（用户报告缺陷：跳转后未打开面板/未切视图）。
+      const openRequester = () => {
+        if (props.onRequesterView) props.onRequesterView();
+        const attempt = (left) => {
+          const layout = dshCtx && dshCtx.layout;
+          if (!layout || typeof layout.selectPanel !== 'function') {
+            if (left <= 0) console.warn('sf: layout service unavailable — cannot open SF panel after navigation');
+            else window.setTimeout(() => attempt(left - 1), 80);
+            return;
+          }
+          try {
+            layout.selectPanel(PANEL_ID);
+            const info = layout.panelInfo && typeof layout.panelInfo.getSnapshot === 'function'
+              ? layout.panelInfo.getSnapshot() : null;
+            if (!info || info.activePanelId === PANEL_ID) return;
+          } catch (err) {
+            console.warn('sf: layout.selectPanel failed:', err);
+          }
+          if (left > 0) window.setTimeout(() => attempt(left - 1), 80);
+          else console.warn('sf: SF panel selection did not stick after navigation');
+        };
+        attempt(3);
+      };
+
+      // 展开卡数据（/sf/overview 工程视图聚合；按需加载一次，项目感知）。
+      const ensureOverview = () => {
+        if (overview || overviewError) return;
+        fetchOverview(projectId)
+          .then(data => { setOverview(data); setOverviewError(null); })
+          .catch(err => setOverviewError(String(err && err.message ? err.message : err)));
+      };
+
+      // 新建项目（REQ-026/SC-017）：服务端建目录骨架+登记 → DSH 生成新工作区并开启新对话（用户指令 2026-12-26）。
+      // 同名关联（用户缺陷修复 2）：名称命中既有项目 → 服务端不重复创建（created=false），此处跳转关联至该项目。
+      // 激活项目（下拉/工程视图共用）→ 跳转 → 打开 SF 面板需求提出者视图（缺陷修复 2）。
       const onNewProject = async () => {
         const name = newName.trim();
         if (!name) return;
         const result = await onAction('create-project', { name: name });
         if (result && result.ok && result.project) {
           setNewName('');
-          setProjMsg(result.project.projectId + ' → ' + result.project.rootPath);
-          try {
-            if (dshCtx && dshCtx.workspaces && typeof dshCtx.workspaces.create === 'function') {
-              const view = await dshCtx.workspaces.create({ path: result.project.rootPath });
-              const wsId = view && (view.workspaceId || view.id);
-              if (wsId && dshCtx.uiWorkspace && typeof dshCtx.uiWorkspace.startSession === 'function') {
-                dshCtx.uiWorkspace.startSession(wsId, {});
-              }
-            }
-          } catch (err) { /* 链路不可用不阻断——项目已创建并登记（服务端审计已记） */ }
+          const created = result.created !== false;
+          if (props.onActivateProject) props.onActivateProject(result.project.projectId);
+          const rootPath = result.project.rootPath;
+          const ok = await reportNav(async () => {
+            const wsId = await ensureProjectWorkspace(rootPath);
+            // 新工作区无既有会话 → openWorkspace 经 connectBlank 创建新会话并导航（生成工作区+新对话一步到位）。
+            await dshCtx.uiWorkspace.openWorkspace(wsId);
+          }, created ? t('wsNavCreated') : t('wsNavAssociated'));
+          if (ok) openRequester();
         } else {
-          setProjMsg(String((result && result.message) || 'create failed'));
+          setNavMsg({ text: String((result && result.message) || 'create failed'), ok: false });
         }
       };
 
-      // 项目选择（REQ-026）：服务端更新 lastOpenedAt+审计 → DSH 原生切换工作区。
-      const onSelectProject = async (projectId) => {
-        if (!projectId) return;
-        const result = await onAction('select-project', { projectId: projectId });
+      // 项目选择（REQ-026）：服务端更新 lastOpenedAt+审计 → 跳转至项目对应工作区（用户指令 2026-12-26）。
+      // 激活项目（缺陷修复 3/4：下拉显示当前项目+双视图数据跟随）→ 跳转 → 打开需求提出者视图。
+      const onSelectProject = async (selectedId) => {
+        if (!selectedId) return;
+        const result = await onAction('select-project', { projectId: selectedId });
         if (result && result.ok && result.project) {
-          setProjMsg(null);
-          try {
-            if (dshCtx && dshCtx.workspaces && typeof dshCtx.workspaces.create === 'function') {
-              const view = await dshCtx.workspaces.create({ path: result.project.rootPath });
-              const wsId = view && (view.workspaceId || view.id);
-              if (wsId && dshCtx.uiWorkspace && typeof dshCtx.uiWorkspace.openWorkspace === 'function') {
-                await dshCtx.uiWorkspace.openWorkspace(wsId);
-              }
-            }
-          } catch (err) { /* 优雅降级：服务端选择已记录，用户可手动导航 */ }
+          if (props.onActivateProject) props.onActivateProject(selectedId);
+          setConfirmDelete(false);
+          const rootPath = result.project.rootPath;
+          const ok = await reportNav(async () => {
+            const wsId = await ensureProjectWorkspace(rootPath);
+            await dshCtx.uiWorkspace.openWorkspace(wsId);
+          }, t('wsNavJumped'));
+          if (ok) openRequester();
+        } else {
+          setNavMsg({ text: String((result && result.message) || 'select failed'), ok: false });
         }
+      };
+
+      // ⑥ 变更（用户指令 2026-12-26）：跳转项目对应工作区并开启新对话——变更在对话中经 CR 流程发起；
+      // 不是排序入口（变更域自动识别排序，无需人工设置）。跳转后打开需求提出者视图（缺陷修复 2）。
+      // 对话执行操作（用户指令 2026-12-26 缺陷修复 3）：生成/修改/测试/验收等写操作经对话完成（REQ-016
+      // 单写者调度）→ 点击即跳转项目工作区并开启新对话，与 change-new 同链路。
+      const jumpToWorkspaceDialogue = async (okText) => {
+        const project = ws.project;
+        if (!project || !project.rootPath) { setNavMsg({ text: t('wsNoCurrentProject'), ok: false }); return; }
+        const rootPath = project.rootPath;
+        const ok = await reportNav(async () => {
+          const wsId = await ensureProjectWorkspace(rootPath);
+          const sessionId = await dshCtx.uiWorkspace.connectWorkspace(wsId);
+          dshCtx.uiWorkspace.openSession(sessionId);
+        }, okText);
+        if (ok) openRequester();
+      };
+      const onChangeNew = () => jumpToWorkspaceDialogue(t('wsNavChange'));
+      const onDialogueAction = () => jumpToWorkspaceDialogue(t('wsNavDialogue'));
+
+      // 删除项目（用户指令 2026-12-26 缺陷修复 1/2）：仅注销登记（磁盘文件保留，REQ-017 红线）。
+      // 删除后清空激活项目——reloadWorkspace 旧闭包会对已删项目 404；activeProjectId 变更触发
+      // 轮询 effect 重取工作区，下拉即时反映登记表（已删项目立即消失，选项不再残留）。
+      // 注：不在此处显式调 reloadWorkspace——此刻闭包里 activeProjectId 仍是已删项目（会 404）；
+      // onActivateProject('') 触发 effect 用新闭包重取主工作区，列表即时更新（可连续删到 0）。
+      const onDeleteProject = async () => {
+        if (!projectId) return;
+        const result = await onAction('delete-project', { projectId: projectId });
+        setConfirmDelete(false);
+        if (result && result.ok) {
+          if (props.onActivateProject) props.onActivateProject('');
+          setNavMsg({ text: t('wsDeleteDone'), ok: true });
+        } else {
+          setNavMsg({ text: String((result && result.message) || 'delete failed'), ok: false });
+        }
+      };
+
+      // ③ 代码生成结果：点击直接跳转代码目录（用户指令 2026-12-26；Host open-code-dir → 系统文件管理器）。
+      const onOpenCodeDir = async () => {
+        const result = await onAction('open-code-dir', {});
+        if (result && result.ok && result.codeDir) setNavMsg({ text: t('wsCodeDirLabel') + result.codeDir, ok: true });
+        else setNavMsg({ text: t('wsCodeDirFail') + String((result && result.message) || 'failed'), ok: false });
       };
 
       return h('div', { className: 'sf-ws' },
-        // 项目选择栏（REQ-026）
-        h('div', { className: 'sf-ws-bar' },
-          h('b', null, t('wsCurrentProject'), '：'),
-          h('select', {
-            value: '',
-            onChange: ev => { const v = ev.target.value; ev.target.value = ''; onSelectProject(v); },
-          },
-            h('option', { value: '', disabled: true }, '— ' + t('wsCurrentProject') + ' —'),
-            (ws.projects || []).map(p => h('option', { key: p.projectId, value: p.projectId }, p.name || p.projectId))),
-          h('input', {
-            value: newName, placeholder: t('wsProjectNamePlaceholder'),
-            onChange: ev => setNewName(ev.target.value),
-            onKeyDown: ev => { if (ev.key === 'Enter') onNewProject(); },
-          }),
-          h('button', { className: 'sf-btn', disabled: props.busy || !newName.trim(), onClick: onNewProject }, t('wsCreateProject')),
-          projMsg ? h('span', { className: 'sf-dim' }, projMsg) : null),
+        // 项目选择栏（REQ-026；用户指令 2026-12-26 缺陷修复 2/3）：仅列登记表项目——无「当前项目」占位项；
+        // 无项目时空列表不显示任何项目；存在项目时选择某项目直接跳转至其工作区（并打开需求提出者视图）。
+        // 删除仅对登记表中存在的项目可用（缺陷修复 2：删除后选项立即消失）。
+        (() => {
+          const projects = ws.projects || [];
+          const activeInList = projects.some(p => p.projectId === projectId);
+          return h('div', { className: 'sf-ws-bar' },
+            h('b', null, t('wsProjectsLabel'), '：'),
+            h('select', {
+              value: activeInList ? projectId : '',
+              disabled: projects.length === 0,
+              onChange: ev => onSelectProject(ev.target.value),
+            },
+              projects.map(p => h('option', { key: p.projectId, value: p.projectId }, p.name || p.projectId))),
+            h('button', {
+              className: 'sf-btn sf-ws-delete', disabled: props.busy || !projectId || !activeInList,
+              onClick: () => setConfirmDelete(true),
+            }, t('wsDeleteProject')),
+            confirmDelete && projectId && activeInList
+              ? h(React.Fragment, null,
+                h('span', { className: 'sf-dim', style: { fontSize: 11 } }, t('wsDeleteConfirm')),
+                h('button', { className: 'sf-btn sf-ws-delete', disabled: props.busy, onClick: onDeleteProject }, t('confirmStage')),
+                h('button', { className: 'sf-btn', disabled: props.busy, onClick: () => setConfirmDelete(false) }, t('wsDeleteCancel')))
+              : null,
+            h('input', {
+              value: newName, placeholder: t('wsProjectNamePlaceholder'),
+              onChange: ev => setNewName(ev.target.value),
+              onKeyDown: ev => { if (ev.key === 'Enter') onNewProject(); },
+            }),
+            h('button', { className: 'sf-btn', disabled: props.busy || !newName.trim(), onClick: onNewProject }, t('wsCreateProject')));
+        })(),
+        navMsg ? h('div', { className: 'sf-ws-navmsg', 'data-ok': navMsg.ok ? '1' : '0' }, navMsg.text) : null,
         // 顶栏 chips（当前项目/流程位置/排序/变更域）
         h('div', { className: 'sf-ws-chips' },
           h('span', { className: 'sf-chip', 'data-kind': 'state' }, t('wsFlowPosition'), '：', ws.currentStage || t('wsStateNone')),
@@ -707,12 +861,17 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'sf-chip' }, t('wsChangeDomains'), '：', ws.activeDomains.join('、'))
             : null,
           h('span', { className: 'sf-dim', style: { fontSize: 11 } }, t('wsDialogueHint'))),
-        // 待决定（保留既有功能：人工节点确认——面板按钮=用户本人）
+        // 待决定（保留既有功能：人工节点确认——面板按钮=用户本人；2026-12-26 功能2：查看审核内容按钮）。
         (props.state && (props.state.pendingHumanNodes || []).length > 0 && currentWi)
           ? h('div', { className: 'sf-ws-card' },
             h('h4', null, t('secDecide')),
             props.state.pendingHumanNodes.map(node => h('div', { key: node.stageId + ':' + node.node, className: 'sf-row' },
               h('span', null, node.stageId, ' · ', node.description),
+              // 查看审核内容：打开该阶段产物文件（ZoomModal 全文+缩放）——用户看到需审核的具体内容再决定。
+              /^S0[1-5]$/.test(node.stageId) ? h('button', {
+                className: 'sf-btn', disabled: props.busy,
+                onClick: () => setZoomStage({ stage: node.stageId, title: node.description }),
+              }, t('wsDecideView')) : null,
               h('button', {
                 className: 'sf-btn', disabled: props.busy,
                 onClick: () => onAction('record-confirmation', {
@@ -733,32 +892,76 @@ window.__ModuleLoader__.load({
               h('div', { className: 'sf-row sf-dim' }, t('openEntry'), '：', pv.entry),
               h('div', { className: 'sf-row sf-dim' }, t('validUntil'), '：', pv.validUntil || t('none')))))
           : null,
-        // 六模块卡片（ws.order 显示序；未进行步骤不渲染卡片）
+        // 六模块卡片（ws.order 显示序；未进行步骤不渲染卡片；有效期外按钮不渲染——用户指令 2026-12-26）
         (ws.order || []).map(id => {
           const m = modulesById[id];
           if (!m || !m.visible) return null;
+          // 工程视图式展开卡（用户指令 2026-12-26 功能1）：查看按钮将卡片转换为类工程视图设计；收起回简洁版。
+          if (expandedId === m.id && WS_MODULE_STAGE[m.id]) {
+            const stage = WS_MODULE_STAGE[m.id];
+            const card = ((overview && overview.artifacts) || []).find(c => c.stageId === stage) || null;
+            return h('div', { key: m.id, className: 'sf-art-card' },
+              h('div', { className: 'sf-art-head' },
+                h('span', { className: 'sf-art-stage' }, (WS_MODULE_NUM[m.id] || '') + ' ' + stage),
+                h('span', { className: 'sf-art-name' }, m.label),
+                h('span', { className: 'sf-st sf-st-' + (card ? card.statusKind : 'none') },
+                  card ? card.status : (stateLabels[m.state] || m.state)),
+                h('span', { className: 'sf-ws-head-actions' },
+                  h('button', {
+                    className: 'sf-btn', disabled: props.busy,
+                    onClick: () => setZoomStage({ stage: stage, title: m.label }),
+                  }, t('wsFullDoc')),
+                  h('button', {
+                    className: 'sf-btn',
+                    onClick: () => { setExpandedId(null); setExpOpenCode(null); },
+                  }, t('wsCollapseCard'))),
+              ),
+              overviewError
+                ? h('div', { className: 'sf-err' }, t('ovError'), overviewError)
+                : !overview ? h('div', { className: 'sf-dim' }, t('wsExpandLoading'))
+                  : card
+                    ? h(StageArtBody, {
+                      card: Object.assign({}, card, { name: m.label }),
+                      t: t, openCode: expOpenCode,
+                      onToggle: code => setExpOpenCode(code == null || code === expOpenCode ? null : code),
+                    })
+                    : h('div', { className: 'sf-art-empty' }, t('wsZoomEmpty')),
+            );
+          }
           return h('div', { key: m.id, className: 'sf-ws-card' },
             h('h4', null,
               WS_MODULE_NUM[m.id] || '', ' ', m.label, ' ',
-              h('span', { className: 'sf-ws-state', 'data-s': m.state }, stateLabels[m.state] || m.state)),
+              // gone（有效期已过）不渲染状态提示——入口消失即足。
+              m.state === 'gone' ? null
+                : h('span', { className: 'sf-ws-state', 'data-s': m.state }, stateLabels[m.state] || m.state)),
             m.note ? h('div', { className: 'sf-ws-note' }, m.note) : null,
             h('div', { className: 'sf-ws-actions' },
-              (m.actions || []).map(a => {
-                if (a.kind === 'view' && WS_VIEW_STAGE[a.id]) {
+              (m.actions || []).filter(a => a.enabled).map(a => {
+                if (a.id === 'code-view') {
                   return h('button', {
-                    key: a.id, className: 'sf-btn', disabled: !a.enabled || props.busy, title: a.note || '',
-                    onClick: () => setZoomStage({ stage: WS_VIEW_STAGE[a.id], title: a.label }),
+                    key: a.id, className: 'sf-btn', disabled: props.busy, title: a.note || '',
+                    onClick: onOpenCodeDir,
+                  }, a.label);
+                }
+                if (a.kind === 'view' && WS_VIEW_STAGE[a.id]) {
+                  // 查看按钮=卡片转工程视图式设计（2026-12-26 功能1）；全文档缩放入口在展开卡头部。
+                  return h('button', {
+                    key: a.id, className: 'sf-btn', disabled: props.busy, title: a.note || '',
+                    onClick: () => { setExpandedId(m.id); setExpOpenCode(null); ensureOverview(); },
                   }, a.label);
                 }
                 if (a.id === 'change-new') {
                   return h('button', {
                     key: a.id, className: 'sf-btn', disabled: props.busy, title: a.note || '',
-                    onClick: () => setShowDomains(true),
+                    onClick: onChangeNew,
                   }, a.label);
                 }
+                // 其余动作（生成/修改/测试/执行/验收等）均需对话执行（REQ-016）——点击跳转项目工作区开启对话
+                // （用户指令 2026-12-26 缺陷修复 3：插件内需要对话执行的操作都应跳转至工作区）。
                 return h('button', {
-                  key: a.id, className: 'sf-btn', disabled: !a.enabled || props.busy,
+                  key: a.id, className: 'sf-btn', disabled: props.busy,
                   title: a.note || t('wsDialogueHint'),
+                  onClick: onDialogueAction,
                 }, a.label);
               })));
         }),
@@ -782,10 +985,7 @@ window.__ModuleLoader__.load({
           h(FeedbackBox, { t: t, onAction: onAction, busy: props.busy })),
         // 弹窗
         zoomStage
-          ? h(ZoomModal, { stage: zoomStage.stage, t: t, onAction: onAction, busy: props.busy, onClose: () => setZoomStage(null) })
-          : null,
-        showDomains
-          ? h(ChangeDomainsModal, { changes: ws.changes, t: t, onAction: onAction, busy: props.busy, onClose: () => setShowDomains(false) })
+          ? h(ZoomModal, { stage: zoomStage.stage, t: t, onAction: onAction, busy: props.busy, projectId: projectId, onClose: () => setZoomStage(null) })
           : null);
     }
 
@@ -976,6 +1176,81 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // 工程视图式卡片体（简述/条目列表/条目详情/来源——OvArtifacts 与需求提出者视图展开卡共用，单实现）。
+    // v0.6 定稿：打开详情时卡内条目列表/标签/简述说明隐藏，内容区切换为竖排磁贴竖轴 + 详情框（idetail 规则）。
+    function StageArtBody(props) {
+      const t = props.t;
+      const card = props.card;
+      const items = card.items || [];
+      const openCode = props.openCode || null;
+      const selIndex = items.findIndex(item => item.code === openCode);
+      return h(React.Fragment, null,
+        // 空状态不渲染固定简述/标签块——内容随项目真实生成填充（用户指令 2026-12-26）。
+        (card.brief && card.brief.length > 0)
+          ? h('ul', { className: 'sf-brief' }, card.brief.map((line, i) => h('li', { key: i }, line)))
+          : null,
+        card.itemsLabel ? h('div', { className: 'sf-art-items-label' }, card.itemsLabel) : null,
+        items.length === 0
+          ? h('div', { className: 'sf-art-empty' }, t('ovUngenerated'), '——', card.note || '')
+          : h('div', { className: 'sf-art-items' },
+            items.map(item => h('div', {
+              key: item.code,
+              className: 'sf-art-row' + (openCode === item.code ? ' sel' : ''),
+              onClick: () => props.onToggle(item.code),
+            },
+              h('span', { className: 'sf-art-code' }, item.code),
+              h('span', { className: 'sf-art-nm' }, item.name),
+              item.group ? h('span', { className: 'sf-art-grp' }, item.group) : null,
+            )),
+          ),
+        openCode && selIndex >= 0 ? h('div', { className: 'sf-art-detail' },
+          // v0.6 竖轴磁贴（code 块 + name 块纵排；active 高亮），非横排行。
+          h('div', { className: 'sf-art-rail' },
+            items.map(item => h('button', {
+              key: item.code,
+              type: 'button',
+              className: 'sf-art-tile' + (openCode === item.code ? ' active' : ''),
+              onClick: () => props.onToggle(item.code),
+            },
+              h('span', { className: 'c' }, item.code),
+              h('span', { className: 'n' }, item.name),
+            )),
+          ),
+          h('div', { className: 'sf-art-body' },
+            h('div', { className: 'sf-art-idhead' },
+              h('span', { className: 't' },
+                h('b', null, items[selIndex].code), items[selIndex].name,
+                items[selIndex].group ? h('span', { className: 'grp' }, ' · ' + items[selIndex].group) : null,
+              ),
+              h('button', {
+                type: 'button', className: 'sf-art-close',
+                onClick: () => props.onToggle(null),
+              }, t('ovCloseDetail')),
+            ),
+            h('div', { className: 'sf-art-idtext' }, items[selIndex].text),
+            h('div', { className: 'sf-art-issrc' }, t('ovSrcPrefix') + '：', ' ', h('code', null, items[selIndex].src)),
+          ),
+        ) : null,
+        card.note && items.length > 0 ? h('div', { className: 'sf-art-note' }, card.note) : null,
+        h('div', { className: 'sf-art-src' }, t('ovSrcPrefix') + ': ' + (card.src || '—')),
+      );
+    }
+
+    function StageArtCard(props) {
+      const card = props.card;
+      const t = props.t;
+      const openCode = props.openCode || null;
+      return h('div', { className: 'sf-art-card' + (openCode ? ' idetail' : ''), key: card.stageId },
+        h('div', { className: 'sf-art-head' },
+          h('span', { className: 'sf-art-stage' }, card.stageId),
+          h('span', { className: 'sf-art-name' }, card.name),
+          h('span', { className: 'sf-st sf-st-' + card.statusKind }, card.status),
+          props.extraHead || null,
+        ),
+        h(StageArtBody, { card: card, t: t, openCode: openCode, onToggle: props.onToggle }),
+      );
+    }
+
     // 模块① 阶段产物（REQ-021）：五卡全量 + 卡内条目详情预览（v0.6 定稿：打开详情时卡内条目列表隐藏、
     // 内容区切换为竖排磁贴竖轴 + 详情框同高 214px 框内滚动；✕退出/Esc/外点关闭——v0.3/v0.6）。
     function OvArtifacts(props) {
@@ -993,66 +1268,18 @@ window.__ModuleLoader__.load({
         document.addEventListener('mousedown', onDown);
         return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown); };
       }, []);
+      // v0.6 定稿：同屏仅一张卡处于条目详情态（toggle 先 closeAll）。
+      const toggleFor = stageId => code => setOpen(
+        code == null || code === (open[stageId] || null) ? {} : { [stageId]: code },
+      );
       return h('div', { className: 'sf-art-grid' },
-        list.map(card => {
-          const items = card.items || [];
-          const openCode = open[card.stageId] || null;
-          const selIndex = items.findIndex(item => item.code === openCode);
-          // v0.6 定稿：同屏仅一张卡处于条目详情态（openItemDetail 先 closeAllItemDetail）。
-          const openOnly = code => setOpen(code === openCode ? {} : { [card.stageId]: code });
-          return h('div', { className: 'sf-art-card' + (openCode ? ' idetail' : ''), key: card.stageId },
-            h('div', { className: 'sf-art-head' },
-              h('span', { className: 'sf-art-stage' }, card.stageId),
-              h('span', { className: 'sf-art-name' }, card.name),
-              h('span', { className: 'sf-st sf-st-' + card.statusKind }, card.status),
-            ),
-            h('ul', { className: 'sf-brief' }, (card.brief || []).map((line, i) => h('li', { key: i }, line))),
-            h('div', { className: 'sf-art-items-label' }, card.itemsLabel || t('ovClickItem')),
-            items.length === 0
-              ? h('div', { className: 'sf-art-empty' }, t('ovUngenerated'), '——', card.note || '')
-              : h('div', { className: 'sf-art-items' },
-                items.map(item => h('div', {
-                  key: item.code,
-                  className: 'sf-art-row' + (openCode === item.code ? ' sel' : ''),
-                  onClick: () => openOnly(item.code),
-                },
-                  h('span', { className: 'sf-art-code' }, item.code),
-                  h('span', { className: 'sf-art-nm' }, item.name),
-                  item.group ? h('span', { className: 'sf-art-grp' }, item.group) : null,
-                )),
-              ),
-            openCode && selIndex >= 0 ? h('div', { className: 'sf-art-detail' },
-              // v0.6 竖轴磁贴（code 块 + name 块纵排；active 高亮），非横排行。
-              h('div', { className: 'sf-art-rail' },
-                items.map(item => h('button', {
-                  key: item.code,
-                  type: 'button',
-                  className: 'sf-art-tile' + (openCode === item.code ? ' active' : ''),
-                  onClick: () => openOnly(item.code),
-                },
-                  h('span', { className: 'c' }, item.code),
-                  h('span', { className: 'n' }, item.name),
-                )),
-              ),
-              h('div', { className: 'sf-art-body' },
-                h('div', { className: 'sf-art-idhead' },
-                  h('span', { className: 't' },
-                    h('b', null, items[selIndex].code), items[selIndex].name,
-                    items[selIndex].group ? h('span', { className: 'grp' }, ' · ' + items[selIndex].group) : null,
-                  ),
-                  h('button', {
-                    type: 'button', className: 'sf-art-close',
-                    onClick: () => setOpen({}),
-                  }, t('ovCloseDetail')),
-                ),
-                h('div', { className: 'sf-art-idtext' }, items[selIndex].text),
-                h('div', { className: 'sf-art-issrc' }, t('ovSrcPrefix') + '：', ' ', h('code', null, items[selIndex].src)),
-              ),
-            ) : null,
-            card.note && items.length > 0 ? h('div', { className: 'sf-art-note' }, card.note) : null,
-            h('div', { className: 'sf-art-src' }, t('ovSrcPrefix') + ': ' + (card.src || '—')),
-          );
-        }),
+        list.map(card => h(StageArtCard, {
+          key: card.stageId,
+          card: card,
+          t: t,
+          openCode: open[card.stageId] || null,
+          onToggle: toggleFor(card.stageId),
+        })),
       );
     }
 
@@ -1295,6 +1522,19 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // 激活项目持久化（2026-12-26 缺陷修复 3/4）：需求提出者视图下拉显示与双视图取数共同跟随；跨窗口重载保留。
+    const ACTIVE_PROJECT_KEY = 'dsh-plugin-softwarefactory:activeProject';
+    function readActiveProject() {
+      try { return (typeof localStorage !== 'undefined' && localStorage.getItem(ACTIVE_PROJECT_KEY)) || ''; } catch (err) { return ''; }
+    }
+    function writeActiveProject(id) {
+      try {
+        if (typeof localStorage === 'undefined') return;
+        if (id) localStorage.setItem(ACTIVE_PROJECT_KEY, id);
+        else localStorage.removeItem(ACTIVE_PROJECT_KEY);
+      } catch (err) { /* 存储不可用忽略（降级为会话内记忆） */ }
+    }
+
     function ProcessOverview(props) {
       const t = props.t;
       const [tab, setTab] = React.useState('artifacts');
@@ -1353,52 +1593,69 @@ window.__ModuleLoader__.load({
       const [overviewError, setOverviewError] = React.useState(null);
       const [workspace, setWorkspace] = React.useState(null);
       const [workspaceError, setWorkspaceError] = React.useState(null);
+      // 激活项目（2026-12-26 缺陷修复 2/3/4）：下拉显示、双视图取数、删除目标共同跟随；持久化跨重载。
+      const [activeProjectId, setActiveProjectIdState] = React.useState(readActiveProject);
+      const setActiveProject = React.useCallback(id => {
+        writeActiveProject(id);
+        setActiveProjectIdState(id);
+      }, []);
+      // 激活项目自愈（用户指令 2026-12-26 缺陷修复 2/3）：激活项目不可解析（如登记已删除）时切回主工程，
+      // 避免陈旧 id 令全部 /sf/* 取数 404、错误与旧项目数据残留。
+      const healStaleProject = React.useCallback(() => {
+        writeActiveProject('');
+        setActiveProjectIdState('');
+      }, []);
       React.useEffect(() => {
         let stopped = false;
         const load = async () => {
           try {
-            const next = await fetchState();
+            const next = await fetchState(activeProjectId);
             if (!stopped) { setState(next); setError(null); }
           } catch (err) {
-            if (!stopped) setError(String(err && err.message ? err.message : err));
+            if (stopped) return;
+            if (isUnknownProjectError(err)) { healStaleProject(); return; }
+            setError(String(err && err.message ? err.message : err));
           }
         };
         load();
         const timer = setInterval(load, 5000);
         return () => { stopped = true; clearInterval(timer); };
-      }, []);
-      // 需求提出者工作区数据（CR-004）：仅在需求者视图激活时轮询 /sf/workspace（Host 只读聚合）。
+      }, [activeProjectId]);
+      // 需求提出者工作区数据（CR-004）：仅在需求者视图激活时轮询 /sf/workspace（Host 只读聚合；项目感知）。
+      const reloadWorkspace = React.useCallback(async () => {
+        try {
+          const next = await fetchWorkspace(activeProjectId);
+          setWorkspace(next);
+          setWorkspaceError(null);
+        } catch (err) {
+          if (isUnknownProjectError(err)) { healStaleProject(); return; }
+          setWorkspaceError(String(err && err.message ? err.message : err));
+        }
+      }, [activeProjectId, healStaleProject]);
       React.useEffect(() => {
         if (view !== 'requester') return undefined;
-        let stopped = false;
-        const loadWorkspace = async () => {
-          try {
-            const next = await fetchWorkspace();
-            if (!stopped) { setWorkspace(next); setWorkspaceError(null); }
-          } catch (err) {
-            if (!stopped) setWorkspaceError(String(err && err.message ? err.message : err));
-          }
-        };
-        loadWorkspace();
-        const timer = setInterval(loadWorkspace, 5000);
-        return () => { stopped = true; clearInterval(timer); };
-      }, [view]);
-      // 过程总览数据（CR-003）：仅在工程视图激活时轮询 /sf/overview（Host 只读聚合）。
+        reloadWorkspace();
+        const timer = setInterval(reloadWorkspace, 5000);
+        return () => clearInterval(timer);
+      }, [view, reloadWorkspace]);
+      // 过程总览数据（CR-003）：仅在工程视图激活时轮询 /sf/overview（Host 只读聚合；项目感知——缺陷修复 4）。
       React.useEffect(() => {
         if (view !== 'engineering') return undefined;
         let stopped = false;
         const loadOverview = async () => {
           try {
-            const next = await fetchOverview();
+            const next = await fetchOverview(activeProjectId);
             if (!stopped) { setOverview(next); setOverviewError(null); }
           } catch (err) {
-            if (!stopped) setOverviewError(String(err && err.message ? err.message : err));
+            if (stopped) return;
+            if (isUnknownProjectError(err)) { healStaleProject(); return; }
+            setOverviewError(String(err && err.message ? err.message : err));
           }
         };
         loadOverview();
         const timer = setInterval(loadOverview, 5000);
         return () => { stopped = true; clearInterval(timer); };
-      }, [view]);
+      }, [view, activeProjectId]);
       const translate = React.useCallback(key => {
         const lang = typeof navigator !== 'undefined' && navigator.language && navigator.language.startsWith('zh') ? 'zh' : 'en';
         const table = DICT[lang] || DICT.zh;
@@ -1409,7 +1666,13 @@ window.__ModuleLoader__.load({
         try {
           const result = await postAction(action, payload);
           if (result && result.ok === false) setError(result.error || 'action failed');
-          setState(await fetchState());
+          // 重取失败不掩盖动作结果（缺陷修复 2）：删除项目后旧 activeProjectId 不可解析（404），
+          // 动作本身已成功；unknown-project 触发自愈，其余失败由轮询 effect 重取。
+          try {
+            setState(await fetchState(activeProjectId));
+          } catch (err) {
+            if (isUnknownProjectError(err)) healStaleProject();
+          }
           return result;
         } catch (err) {
           setError(String(err && err.message ? err.message : err));
@@ -1417,7 +1680,7 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false);
         }
-      }, []);
+      }, [activeProjectId]);
       const t = translate;
       return h('div', { className: 'sf-root' },
         h('style', null, CSS),
@@ -1436,14 +1699,23 @@ window.__ModuleLoader__.load({
               ? h(React.Fragment, null,
                 workspaceError ? h('div', { className: 'sf-err' }, t('wsWorkspaceError'),
                   workspaceError === 'NO_ROUTE' ? t('wsNoWorkspace') : workspaceError) : null,
-                h(WorkspaceView, { workspace: workspace, state: state, t: t, onAction: onAction, busy: busy }))
+                h(WorkspaceView, {
+                  workspace: workspace, state: state, t: t, onAction: onAction, busy: busy,
+                  projectId: activeProjectId,
+                  onRequesterView: () => setView('requester'),
+                  onActivateProject: setActiveProject,
+                  reloadWorkspace: reloadWorkspace,
+                }))
               : h(ProcessOverview, { overview: overview, error: overviewError, t: t }));
     }
 
     return {
-      inject: ['slots', 'locale'],
+      // workspaces/uiWorkspace：项目跳转链路服务（2026-12-26 缺陷修复——此前未声明导致 ctx 服务不可见、跳转静默失败）。
+      // layout：项目跳转/新建/变更后打开 SF 面板（selectPanel，2026-12-26 缺陷修复 2）。
+      inject: ['slots', 'locale', 'workspaces', 'uiWorkspace', 'layout'],
       apply(ctx) {
-        dshCtx = ctx; // 新建项目/项目选择的 DSH 原生链路（workspaces/uiWorkspace）——设计 §3.7。
+        dshCtx = ctx; // 项目选择/新建/变更跳转的 DSH 原生链路（workspaces/uiWorkspace）——设计 §3.7；
+        // inject 声明保证两服务就绪后才激活（缺失=宿主异常，面板不激活而非静默失败）。
         ctx.effect(() => ctx.locale.register(NS, DICT), 'sf: dictionaries');
         ctx.effect(() => {
           const t = ctx.locale.bind(NS);

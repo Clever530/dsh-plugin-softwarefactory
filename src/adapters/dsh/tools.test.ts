@@ -92,6 +92,21 @@ describe('sf_project / sf_workitem', () => {
     expect(again.error).toBe('already-initialized');
   });
 
+  it('create-project → delete-project：注销登记、磁盘文件保留（REQ-017 红线）、审计留痕', async () => {
+    const { runtime, root } = await makeRuntime();
+    const tools = buildTools(Promise.resolve(runtime));
+    const created = await callTool(tools, 'sf_project', { action: 'create-project', name: '删除项目', dialogRef: 'conv:1' });
+    expect(created.ok).toBe(true);
+    expect(existsSync(path.join(root, '删除项目', 'sf.json'))).toBe(true);
+    const removed = await callTool(tools, 'sf_project', { action: 'delete-project', projectId: created.project.projectId, dialogRef: 'conv:1' });
+    expect(removed.ok).toBe(true);
+    expect(await runtime.projects.list()).toHaveLength(0);
+    // 红线：注销登记不删除真实数据——项目目录保留。
+    expect(existsSync(path.join(root, '删除项目', 'sf.json'))).toBe(true);
+    const audit = await runtime.storage.readAudit();
+    expect(audit.some(event => event.action === 'project.remove')).toBe(true);
+  });
+
   it('workitem create/get/list；决定人缺失的 decide 被拒（用户专属动作）', async () => {
     const { runtime } = await makeRuntime();
     const tools = buildTools(Promise.resolve(runtime));

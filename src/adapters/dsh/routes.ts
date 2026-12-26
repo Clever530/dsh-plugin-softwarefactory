@@ -4,11 +4,15 @@
  * GET /sf/overview：过程总览只读聚合（CR-003/REQ-021~025；设计 v1.1 §3.5 宿主只读路由——进程文件读取，写路径不变）；
  * POST /sf/action：用户动作（与 Agent 工具族共享同一领域服务——一操作两调用方，逻辑只实现一次）。
  */
+import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import type { DshWebRequest, DshWebResponse } from './context.js';
 import type { SfRuntime } from '../../runtime.js';
+import type { ProjectRecord } from '../../domain/project-registry.js';
 import { buildOverview } from './overview.js';
-import { buildWorkspaceData, type WorkspaceChangeInfo } from './workspace.js';
+import { buildWorkspaceData, deriveDomainsFromTargets, type WorkspaceChangeInfo } from './workspace.js';
 import { isArtifactDocument, renderDocumentMarkdown } from '../../domain/artifact-document.js';
+import { AUDIT_ACTIONS } from '../../core/storage-interface.js';
 
 let stateVersion = 0;
 
@@ -28,6 +32,24 @@ function json(res: DshWebResponse, status: number, body: unknown): void {
   res.setHeader('content-type', 'application/json; charset=utf-8');
   res.setHeader('cache-control', 'no-store');
   res.end(JSON.stringify(body));
+}
+
+/** 系统文件管理器打开目录（Windows explorer / macOS open / Linux xdg-open；即发即弃不等待——explorer 成功亦返回非零）。 */
+function openInFileManager(target: string): void {
+  const platform = process.platform;
+  const command = platform === 'win32' ? 'explorer.exe' : platform === 'darwin' ? 'open' : 'xdg-open';
+  try {
+    const child = spawn(command, [target], { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch { /* 打开失败不阻断响应（审计已记；客户端提示代码目录路径） */ }
+}
+
+/** CR 状态容错读取：引擎写入 status；人工富记录可能以 state 记录状态（CR-005 在案，2026-12-26）。 */
+function crStatusOf(cr: unknown): string {
+  const record = (cr ?? {}) as Record<string, unknown>;
+  if (typeof record.status === 'string' && record.status) return record.status;
+  if (typeof record.state === 'string' && record.state) return record.state;
+  return 'unknown';
 }
 
 async function readBody(req: DshWebRequest, limit = 1024 * 1024): Promise<Record<string, unknown>> {
@@ -130,7 +152,7 @@ export async function handleStateRoute(runtime: SfRuntime, res: DshWebResponse):
       opinionId: opinion.opinionId, stageId: opinion.stageId, artifactId: opinion.artifactId,
       severity: opinion.severity, status: opinion.status, title: opinion.content.slice(0, 60),
     })),
-    changes: changes.map(cr => ({ crId: cr.crId, title: cr.title, riskLevel: cr.riskLevel, status: cr.status })),
+    changes: changes.map(cr => ({ crId: cr.crId, title: cr.title, riskLevel: cr.riskLevel, status: crStatusOf(cr) })),
     baselines: baselines.map(baseline => ({ baselineId: baseline.baselineId, createdAt: baseline.createdAt })),
     releases: releases.map(release => ({ releaseId: release.releaseId, tag: release.tag, notes: release.notes, releasedAt: release.releasedAt })),
     previews,
@@ -172,31 +194,25 @@ export async function handleOverviewRoute(runtime: SfRuntime, res: DshWebRespons
 /**
  * GET /sf/workspace：需求提出者工作区只读聚合（CR-004/REQ-026~036，设计 §3.7；预览 v0.2）。
  * 项目列表 + 六模块生命周期 + 显示顺序 + 资料权限矩阵 + 变更域。只读（REQ-016 写路径不变）。
+ * 项目列表=全局登记表（主工程根 process/projects.json），跨工作区一致（用户指令 2026-12-26 缺陷修复 3）：
+ * 不再合成「当前项目」派生条目——下拉仅列登记表项目，无项目时为空列表。
+ * @param runtime - 当前激活项目运行时（?project= 解析；模块/变更数据源）。
+ * @param primary - 主工程运行时（登记表来源；缺省回退 runtime）。
  */
-export async function handleWorkspaceRoute(runtime: SfRuntime, res: DshWebResponse): Promise<void> {
+export async function handleWorkspaceRoute(runtime: SfRuntime, res: DshWebResponse, primary?: SfRuntime): Promise<void> {
   try {
     const workItems = runtime.engine.listWorkItems();
-    const registryProjects = await runtime.projects.list();
-    // 当前项目派生记录（登记表缺当前项目时补入——只读派生，不落盘）。
-    const meta = await runtime.storage.readJson<Record<string, unknown>>('sf.json').catch(() => null);
-    const projects = [...registryProjects];
-    if (meta?.data) {
-      const currentId = String(meta.data.projectId ?? 'current');
-      const covered = projects.some(project => project.projectId === currentId || project.rootPath === runtime.projectRoot);
-      if (!covered) {
-        projects.unshift({
-          projectId: currentId,
-          name: String(meta.data.name ?? '当前项目'),
-          rootPath: runtime.projectRoot,
-          createdAt: String(meta.data.createdAt ?? ''),
-          lastOpenedAt: String(meta.data.updatedAt ?? ''),
-        });
-      }
-    }
-    const changes: WorkspaceChangeInfo[] = (await runtime.changes.list()).map(cr => ({
-      crId: cr.crId, title: cr.title, status: cr.status, riskLevel: cr.riskLevel,
-      ...(cr.domains !== undefined ? { domains: cr.domains } : {}),
-    }));
+    const registryProjects = await (primary ?? runtime).projects.list();
+    const projects: ProjectRecord[] = [...registryProjects];
+    // 变更域：显式设置优先；未设置时自动识别（deriveDomainsFromTargets——用户指令 2026-12-26：
+    // 读取变更单自动识别变更域排序，无需人工勾选）。
+    const changes: WorkspaceChangeInfo[] = (await runtime.changes.list()).map(cr => {
+      const domains = cr.domains ?? deriveDomainsFromTargets(cr.targets);
+      return {
+        crId: cr.crId, title: cr.title, status: crStatusOf(cr), riskLevel: cr.riskLevel,
+        ...(domains.length > 0 ? { domains } : {}),
+      };
+    });
     const data = await buildWorkspaceData({
       storage: runtime.storage, workItems, projects, changes, stateVersion,
     });
@@ -329,8 +345,8 @@ export async function handleActionRoute(runtime: SfRuntime, body: Record<string,
         json(res, 400, { ok: false, error: 'validation', message: 'create-project 需要 name' });
         return;
       }
-      const project = await runtime.projects.create({ name, dialogRef: body.dialogRef as string | undefined });
-      json(res, 200, { ok: true, project });
+      const { project, created } = await runtime.projects.create({ name, dialogRef: body.dialogRef as string | undefined });
+      json(res, 200, { ok: true, project, created });
       return;
     }
     if (action === 'select-project') {
@@ -344,16 +360,33 @@ export async function handleActionRoute(runtime: SfRuntime, body: Record<string,
       json(res, 200, { ok: true, project });
       return;
     }
-    if (action === 'set-cr-domains') {
-      // 变更域设置（REQ-035）：工作区变更域勾选 → CR.domains → 模块重排序。
-      const crId = body.crId as string | undefined;
-      const domains = Array.isArray(body.domains) ? (body.domains as unknown[]).map(String) : undefined;
-      if (!crId || !domains) {
-        json(res, 400, { ok: false, error: 'validation', message: 'set-cr-domains 需要 crId/domains' });
+    if (action === 'delete-project') {
+      // 项目删除（2026-12-26 用户缺陷修复：需求提出者视图补删除按钮）：仅注销登记，磁盘文件保留
+      // （REQ-017 红线：不删除真实数据；登记表始终在主工程根，故本动作固定走主运行时）。
+      const projectId = body.projectId as string | undefined;
+      if (!projectId) {
+        json(res, 400, { ok: false, error: 'validation', message: 'delete-project 需要 projectId' });
         return;
       }
-      const cr = await runtime.changes.setDomains(crId, domains, body.dialogRef as string | undefined);
-      json(res, 200, { ok: true, crId: cr.crId, domains: cr.domains });
+      await runtime.projects.remove(projectId, body.dialogRef as string | undefined);
+      json(res, 200, { ok: true, removed: projectId });
+      return;
+    }
+    if (action === 'open-code-dir') {
+      // 代码生成结果 → 跳转代码目录（用户指令 2026-12-26）：runtime.codeDir（S02 依赖门禁扫描目标，
+      // 缺省探测 .worktrees/wi-001-s03/src）→ 项目根兜底；系统文件管理器打开（用户点击触发，留审计）。
+      const codeDir = runtime.codeDir ?? runtime.projectRoot;
+      if (!existsSync(codeDir)) {
+        json(res, 500, { ok: false, error: 'code-dir-missing', message: `代码目录不存在：${codeDir}` });
+        return;
+      }
+      openInFileManager(codeDir);
+      await runtime.storage.appendAudit({
+        ts: new Date().toISOString(), actor: 'sf-adapter', role: 'agent(dsh-adapter)',
+        action: AUDIT_ACTIONS.openCodeDir, object: codeDir, before: '', after: codeDir,
+        reason: '需求提出者工作区「代码生成结果」跳转代码目录（系统文件管理器）', dialogRef: '',
+      });
+      json(res, 200, { ok: true, codeDir });
       return;
     }
     json(res, 404, { ok: false, error: 'unknown-action', message: action });
@@ -367,16 +400,32 @@ export async function handleRequest(
   req: DshWebRequest,
   res: DshWebResponse,
   peer?: { principal?: { kind?: string } },
+  resolveProjectRuntime?: (projectId: string) => Promise<SfRuntime | null>,
 ): Promise<void> {
   const rejection = requestRejection(peer);
   if (rejection !== 0) {
     json(res, rejection, { ok: false, error: 'unauthorized' });
     return;
   }
-  const runtime = await runtimePromise;
   const url = new URL(req.url ?? '/', 'http://local');
   const path = url.pathname.replace(/^\/sf/, '') || '/';
   const method = req.method ?? 'GET';
+  // 项目感知（2026-12-26 用户缺陷修复 3/4）：GET 路由支持 ?project=<projectId>——需求提出者视图/工程视图
+  // 共用当前激活项目；未知或不可用项目如实 404（不静默回退主工程，避免「内容还是 SF 的」类错位）。
+  let runtime = await runtimePromise;
+  if (method === 'GET') {
+    const projectId = url.searchParams.get('project') ?? '';
+    if (projectId) {
+      const resolved = resolveProjectRuntime
+        ? await resolveProjectRuntime(projectId).catch(() => null)
+        : null;
+      if (!resolved) {
+        json(res, 404, { ok: false, error: 'unknown-project', message: `未登记或不可用的项目：${projectId}` });
+        return;
+      }
+      runtime = resolved;
+    }
+  }
   if (method === 'GET' && path === '/state') {
     // DSH webserver 将 handler 抛错映射为 400（不透明）；显式 500+消息便于诊断（与 overview 路由同模式）。
     try {
@@ -391,7 +440,8 @@ export async function handleRequest(
     return;
   }
   if (method === 'GET' && path === '/workspace') {
-    await handleWorkspaceRoute(runtime, res);
+    // 项目列表取自主运行时登记表（全局登记表）：激活项目工作区时下拉仍可切换/跳转（缺陷修复 3）。
+    await handleWorkspaceRoute(runtime, res, await runtimePromise);
     return;
   }
   if (method === 'GET' && path === '/artifact') {
