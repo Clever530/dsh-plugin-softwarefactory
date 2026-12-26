@@ -912,7 +912,7 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
       const isolation = stageEntry.isolation as Record<string, unknown> | undefined;
       const items: ArtifactItem[] = [
         { code: '门禁', name: '编码门禁', text: String(stageEntry.gate ?? '—'), src: `${stageEntry.dialogRef ?? 'stageEntry'}` },
-        { code: '准出', name: '机器准出（旧范围）', text: `${String(exit?.buildResult ?? '—')}；${String(exit?.selftestResult ?? '—')}；${String(exit?.exitCheckResult ?? '—')}`, src: 'process/stages/' },
+        { code: '准出', name: rework?.completedAt ? '机器准出（返工后重跑）' : '机器准出（旧范围）', text: `${String(exit?.buildResult ?? '—')}；${String(exit?.selftestResult ?? '—')}；${String(exit?.exitCheckResult ?? '—')}`, src: 'process/stages/' },
         { code: '代码', name: '代码位置', text: `commit ${String((exit?.commit ?? '—') as string).slice(0, 7)} @ 分支 ${String((isolation as Record<string, unknown> | undefined)?.branch ?? '—')}（worktree 隔离 REQ-011）`, src: 'git worktree' },
       ];
       if (rework) {
@@ -923,7 +923,10 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
       const uploadTarget = stageEntry.uploadTarget as Record<string, unknown> | undefined;
       cards.push({
         stageId: stage.stageId, name: stage.name, purpose: stage.purpose,
-        status: `进行中${started} · 旧范围机器准出已通过`, statusKind: 'warn',
+        status: rework?.completedAt
+          ? `返工完成（${String(rework.completedAt).slice(5, 16).replace('T', ' ')}）· 机器准出重跑通过`
+          : `进行中${started} · 旧范围机器准出已通过`,
+        statusKind: rework?.completedAt ? 'current' : 'warn',
         brief: [
           `目标：${stage.purpose}`,
           `隔离：${String((isolation as Record<string, unknown> | undefined)?.worktree ?? '—')}`,
@@ -931,7 +934,9 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
         ],
         itemsLabel: '阶段进入摘要（stageEntry；点击看具体内容）',
         items,
-        note: 'UI 布局与交互以用户确认稿（docs/过程总览-UI预览-v0.6.html）为准；旧证据待复查不得沿用（REQ-013）。',
+        note: rework?.completedAt
+          ? 'UI 布局与交互以用户确认稿（docs/过程总览-UI预览-v0.6.html）为准；返工已在新构建版本上重跑证据（REQ-013 满足）；旧证据保留 pendingReview 标记、不沿用。'
+          : 'UI 布局与交互以用户确认稿（docs/过程总览-UI预览-v0.6.html）为准；旧证据待复查不得沿用（REQ-013）。',
         src: `process/workitems/${workItem?.workItemId ?? 'WI-001'}.json（stageEntry.${stage.stageId}）`,
       });
       continue;
@@ -1126,7 +1131,7 @@ export async function buildOverview(input: BuildOverviewInput): Promise<Overview
     const stageEntryRaw = (workItem as unknown as Record<string, unknown>).stageEntry as Record<string, unknown> | undefined;
     const s03 = stageEntryRaw?.S03 as Record<string, unknown> | undefined;
     const reworkInfo = s03?.reworkPending as Record<string, unknown> | undefined;
-    if (reworkInfo?.startedAt && workItem.state === 'building') {
+    if (reworkInfo?.startedAt && !reworkInfo.completedAt && workItem.state === 'building') {
       chips.push({ text: 'S03 返工进行中（CR-003 UI 五模块）', kind: 'warn' });
     }
     const s01Ref = workItem.stageRefs?.S01 as Record<string, unknown> | undefined;
@@ -1175,7 +1180,9 @@ export async function buildOverview(input: BuildOverviewInput): Promise<Overview
     });
     if (s03) {
       detailEntries.push({ label: '编码门禁', kind: 'ok', value: String(s03.gate ?? '—').slice(0, 100) });
-      detailEntries.push({ label: '准出证据', kind: 'warn', value: `旧证据 4 件 pendingReview=true（${String(rework?.evidenceStatus ?? '绑定旧需求范围').slice(0, 80)}）` });
+      detailEntries.push(rework?.completedAt
+        ? { label: '准出证据', kind: 'ok', value: `返工后重跑通过：${String(exit?.exitCheckResult ?? '—').slice(0, 70)}；旧证据保留 pendingReview 标记、不沿用` }
+        : { label: '准出证据', kind: 'warn', value: `旧证据 4 件 pendingReview=true（${String(rework?.evidenceStatus ?? '绑定旧需求范围').slice(0, 80)}）` });
       detailEntries.push({ label: '代码位置', kind: 'plain', value: `commit ${String((exit?.commit ?? '—') as string).slice(0, 7)} @ ${String((s03.isolation as Record<string, unknown> | undefined)?.branch ?? '—')}` });
     }
     detailEntries.push({

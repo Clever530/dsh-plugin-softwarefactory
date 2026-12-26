@@ -583,6 +583,44 @@ describe('buildOverview（端到端，只读验证）', () => {
     expect(overview.stageDetail.entries.some(entry => entry.label === '预算' && entry.value.includes('override'))).toBe(true);
   });
 
+  it('返工完成分支：chip 不再显示「返工进行中」；S03 卡切完成态；准出证据词条切 ok；rework 待复查路径停止触发', async () => {
+    const fixtureStageEntry = ((WORKITEM as unknown as Record<string, unknown>).stageEntry as Record<string, unknown>).S03 as Record<string, unknown>;
+    const doneWorkItem = {
+      ...(WORKITEM as unknown as Record<string, unknown>),
+      stageEntry: {
+        S03: {
+          ...fixtureStageEntry,
+          exit: { buildResult: 'tsc 0 错误', selftestResult: 'vitest 17 文件 219 用例全绿', exitCheckResult: 'S03-EXIT-CHECK: PASS (5/5)', commit: 'e2eee8300000000000000000000000000000000' },
+          reworkPending: {
+            ...(fixtureStageEntry.reworkPending as Record<string, unknown>),
+            completedAt: '2026-12-26T13:09:00+08:00',
+            evidenceStatus: '旧证据 4 件保留 pendingReview 标记；返工已在 e2eee83 上重跑（REQ-013 满足）',
+          },
+        },
+      },
+    };
+    const storage = new FileStorageAdapter(fixtureRoot);
+    const overview = await buildOverview({
+      storage,
+      workItems: [doneWorkItem as unknown as WorkItem],
+      model: loadProcessModel(),
+      pendingHumanNodes: [],
+      traceLinks: [TRACE_LINK],
+      openOpinions: [],
+      stateVersion: 8,
+    });
+    expect(overview.topbar.chips.some(chip => chip.text.includes('S03 返工进行中'))).toBe(false);
+    const s03Card = overview.artifacts.find(card => card.stageId === 'S03');
+    expect(s03Card?.statusKind).toBe('current');
+    expect(s03Card?.status).toContain('返工完成');
+    expect(s03Card?.items.some(item => item.code === '准出' && item.name.includes('返工后重跑'))).toBe(true);
+    expect(overview.stageDetail.entries.some(entry => entry.label === '准出证据' && entry.kind === 'ok')).toBe(true);
+    // 待复查组：evidenceStatus 不含「待复查」→ rework 路径不再触发；磁盘 pendingReview 文件路径仍如实收录。
+    const recheck = overview.todos.groups.find(group => group.group === '待复查');
+    expect(recheck?.items.some(item => item.id === 'recheck-S03')).toBe(false);
+    expect(recheck?.items.some(item => item.id === 'recheck-evidence-S03')).toBe(true);
+  });
+
   it('空工程（无产物/无基线）不报错：占位如实（REQ-021 未生成/无待办不空白）', async () => {
     const emptyRoot = path.join(repoRoot, '.tmp', `overview-empty-${process.pid}`);
     try {
