@@ -2,7 +2,7 @@
  * DSH 适配层测试（§10.1 工具族；一操作两调用方：工具与路由共享领域服务）。
  * 使用真实 runtime（临时工程根）+ fake ctx 捕获工具注册。
  */
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -189,5 +189,33 @@ describe('Host 路由（/sf）', () => {
     const workItem = runtime.engine.getWorkItem('WI-001');
     const decisions = workItem?.stageRefs.S01?.decisions as Array<Record<string, unknown>> | undefined;
     expect(decisions?.[0]?.decider).toBe('需求方用户');
+  });
+
+  it('人工记录形态工作项（缺 stageStates）→ state 路由 200 不抛错 + sf_project status 无损 JSON', async () => {
+    // dogfooding 实测缺陷复现：手工维护的 WI-001.json 无 stageStates → collectPendingHumanNodes 曾抛错 →
+    // DSH webserver 将 handler 抛错映射为 400（面板「状态读取失败：HTTP 400」）。修复后防御性读取。
+    const root = makeRoot();
+    writeFileSync(path.join(root, 'sf.json'), JSON.stringify({
+      schemaVersion: 1, projectId: 'sf-x', name: 'x', processModel: 'waterfall-5', mode: 'standard',
+      gatePolicy: 'machine-first', projectRoot: root, locale: 'zh', budgetDefaults: {}, riskDefaults: 'L2',
+      workItems: [], createdAt: '2026-12-26T00:00:00.000Z', updatedAt: '2026-12-26T00:00:00.000Z',
+    }), 'utf8');
+    mkdirSync(path.join(root, 'process', 'workitems'), { recursive: true });
+    writeFileSync(path.join(root, 'process', 'workitems', 'WI-001.json'), JSON.stringify({
+      workItemId: 'WI-001', title: 't', goal: 'g', scope: [], invariants: [], scenarioIds: [], riskLevel: 'L2',
+      budget: { rounds: 8, minutes: 60, tokens: 200000 }, budgetUsed: { rounds: 0, minutes: 0, tokens: null },
+      state: 'building', stageEntry: {}, stageRefs: { S01: {} }, createdAt: '2026-12-26T00:00:00.000Z', updatedAt: '2026-12-26T00:00:00.000Z',
+    }), 'utf8');
+    const runtime = await createSfRuntime({ projectRoot: root, now: () => '2026-12-26T01:00:00.000Z' });
+    const res = fakeResponse();
+    await handleStateRoute(runtime, res);
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as { workItems: Array<Record<string, unknown>> };
+    expect(body.workItems).toHaveLength(1);
+    // 工具返回值无损 JSON（harness 校验口径：toStrictEqual 不忽略 undefined；currentStage 缺失应为 null）。
+    const result = await callTool(buildTools(Promise.resolve(runtime)), 'sf_project', { action: 'status' });
+    expect(JSON.parse(JSON.stringify(result))).toStrictEqual(result);
+    const items = result.workItems as Array<Record<string, unknown>>;
+    expect(items[0]?.currentStage).toBeNull();
   });
 });

@@ -51,11 +51,12 @@ async function collectPendingHumanNodes(runtime: SfRuntime): Promise<Array<{ sta
   const pendingHumanNodes: Array<{ stageId: string; node: string; description: string; kind: 'confirm' }> = [];
   for (const workItem of runtime.engine.listWorkItems()) {
     for (const stage of runtime.model.stages) {
-      const state = workItem.stageStates[stage.stageId];
+      // 防御：人工过程记录的工作项文件可能缺 stageStates/stageRefs（dogfooding 实测缺陷）；缺失按未确认处理，不抛错。
+      const state = workItem.stageStates?.[stage.stageId];
       if (state === 'confirmed' || state === 'baselined' || state === 'merged') continue;
       for (const node of stage.humanNodes) {
         if (node.modes && !node.modes.includes('standard')) continue;
-        const decisions = (workItem.stageRefs[stage.stageId]?.decisions as Array<Record<string, unknown>> | undefined) ?? [];
+        const decisions = (workItem.stageRefs?.[stage.stageId]?.decisions as Array<Record<string, unknown>> | undefined) ?? [];
         const satisfied = decisions.some(decision => decision.decision === 'confirm' || decision.decision === 'confirm-with-conditions');
         if (!satisfied) {
           pendingHumanNodes.push({ stageId: stage.stageId, node: node.node, description: node.description, kind: 'confirm' });
@@ -74,7 +75,7 @@ export async function handleStateRoute(runtime: SfRuntime, res: DshWebResponse):
   const runs: Array<Record<string, unknown>> = [];
   for (const workItem of workItems) {
     for (const stage of runtime.model.stages) {
-      const state = workItem.stageStates[stage.stageId];
+      const state = workItem.stageStates?.[stage.stageId];
       if (state === 'confirmed' || state === 'baselined' || state === 'merged') continue;
       const { runs: stageRuns } = await runtime.engine.stageRunsAndEvidence(workItem.workItemId, stage.stageId);
       for (const run of stageRuns) {
@@ -264,7 +265,12 @@ export async function handleRequest(
   const path = url.pathname.replace(/^\/sf/, '') || '/';
   const method = req.method ?? 'GET';
   if (method === 'GET' && path === '/state') {
-    await handleStateRoute(runtime, res);
+    // DSH webserver 将 handler 抛错映射为 400（不透明）；显式 500+消息便于诊断（与 overview 路由同模式）。
+    try {
+      await handleStateRoute(runtime, res);
+    } catch (err) {
+      json(res, 500, { ok: false, error: 'internal', message: String(err) });
+    }
     return;
   }
   if (method === 'GET' && path === '/overview') {

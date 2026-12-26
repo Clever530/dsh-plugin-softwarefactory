@@ -154,7 +154,8 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
           ok: true,
           initialized: meta !== null,
           project: meta?.data ?? null,
-          workItems: workItems.map(wi => ({ workItemId: wi.workItemId, title: wi.title, state: wi.state, currentStage: wi.stageRefs.__current as string | undefined })),
+          // 工具返回值须经 harness 无损 JSON 校验：undefined 值改为 null（缺失阶段引用如实标 null）。
+          workItems: workItems.map(wi => ({ workItemId: wi.workItemId, title: wi.title, state: wi.state, currentStage: (wi.stageRefs?.__current as string | undefined) ?? null })),
           gaps: [],
         };
       }
