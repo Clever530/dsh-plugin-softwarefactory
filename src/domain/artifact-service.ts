@@ -1,6 +1,10 @@
 /**
  * sf-domain · ArtifactService（设计 §3.4：模板渲染、编号（REQ-SC 体系）、版本管理 §8.3；
  * JSON→MD 导出 REQ-019/CR-001：exportRecordMarkdown 覆盖四类记录，仅用户发起，导出产生 ExportRecord 写审计）。
+ * CR-005/REQ-037（JSON 真源存储）：产物存储介质=结构化 JSON 文档（artifact-document，meta+blocks）；
+ * createVersion 写入 artifacts/<stage>/<id>-<version>.json（MD 输入经 markdownToBlocks 无损转换）；
+ * readVersion 经 readDocument 渲染返回（接口形状不变——执行器/工具消费 MD 字符串）；
+ * exportRecordMarkdown 对需求/设计类=真 JSON→MD 转换（blocks→MD，非 MD 复制）；未迁移工程保留 MD 兜底。
  */
 import type {
   AcceptanceScenario, ArtifactVersion, AuditEvent, Evidence, ExportRecord, FiveStateVerdict, JsonValue, Run, WorkItem,
@@ -9,6 +13,10 @@ import { AUDIT_ACTIONS, type StorageAdapter } from '../core/storage-interface.js
 import { EventBus } from '../core/events.js';
 import { NotFoundError, ValidationError } from '../core/errors.js';
 import type { ScenarioVerdict, TestReport } from './five-state.js';
+import {
+  documentFromMarkdown, isArtifactDocument, renderDocumentMarkdown,
+  type ArtifactDocument,
+} from './artifact-document.js';
 
 /** §8.3 版本编号规则（RC-014：只增不改）。 */
 export function parseVersion(version: string): { major: number; minor: number } | null {
@@ -98,26 +106,29 @@ export class ArtifactService {
   async listVersions(artifactId: string): Promise<ArtifactRegistryEntry | null> {
     const loaded = await this.storage.readJson<ArtifactRegistryEntry>(this.registryPath(artifactId));
     if (loaded) return loaded.data;
-    // 从 artifacts/<stageId>/<artifactId>-v*.md 重建。
+    // 从 artifacts/<stageId>/<artifactId>-v*.{json,md} 重建（CR-005：JSON 为真源，同版本 JSON 优先；MD 为未迁移兜底）。
     for (const stageDir of await this.storage.listDir('artifacts')) {
       const files = await this.storage.listDir(`artifacts/${stageDir}`);
-      const pattern = new RegExp(`^${escapeRegExp(artifactId)}-(v\\d+\\.\\d+)\\.md$`);
-      const versions: ArtifactRegistryEntry['versions'] = [];
+      const pattern = new RegExp(`^${escapeRegExp(artifactId)}-(v\\d+\\.\\d+)\\.(json|md)$`);
+      const byVersion = new Map<string, { version: string; path: string }>();
       for (const file of files) {
         const match = pattern.exec(file);
-        if (match && match[1]) {
-          versions.push({
-            version: match[1],
-            kind: 'draft',
-            path: `artifacts/${stageDir}/${file}`,
-            frozen: false,
-            createdAt: '',
-            createdBy: '',
-          });
-        }
+        if (!match || !match[1] || !match[2]) continue;
+        const existing = byVersion.get(match[1]);
+        if (existing && existing.path.endsWith('.json')) continue;
+        byVersion.set(match[1], { version: match[1], path: `artifacts/${stageDir}/${file}` });
       }
+      const versions: ArtifactRegistryEntry['versions'] = [...byVersion.values()]
+        .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }))
+        .map(item => ({
+          version: item.version,
+          kind: 'draft' as const,
+          path: item.path,
+          frozen: false,
+          createdAt: '',
+          createdBy: '',
+        }));
       if (versions.length > 0) {
-        versions.sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
         return { artifactId, stageId: stageDir, workItemId: '', versions };
       }
     }
@@ -149,19 +160,46 @@ export class ArtifactService {
       version = confirmedVersion();
       kind = 'confirmed';
     } else {
-      const confirmed = existingVersions.find(entry => parseVersion(entry) && parseVersion(entry)!.major >= 1);
-      if (!confirmed) throw new ValidationError([`${input.artifactId}: no confirmed version to revise (§8.3)`]);
-      version = input.kind === 'minor' ? minorBump(confirmed) : majorBump(confirmed);
+      // 修订基线=版本序最新的非 draft 版本（confirmed/minor-revision/major-revision）。
+      // 缺陷修复（2026-12-26 CR-005 执行实测）：原实现 find 取首个 major>=1（即 v1.0），
+      // 多确认版本并存（v1.0/v1.2/v1.3/v1.4 冻结）时 minor 基线错误（v1.4→应得 v1.5，实得 v1.1）。
+      const revisable = (existing?.versions ?? []).filter(entry => entry.kind !== 'draft');
+      const base = [...revisable].sort((a, b) => {
+        const pa = parseVersion(a.version);
+        const pb = parseVersion(b.version);
+        if (!pa || !pb) return 0;
+        return pa.major - pb.major || pa.minor - pb.minor;
+      }).pop();
+      if (!base || !parseVersion(base.version)) {
+        throw new ValidationError([`${input.artifactId}: no confirmed version to revise (§8.3)`]);
+      }
+      version = input.kind === 'minor' ? minorBump(base.version) : majorBump(base.version);
       kind = input.kind === 'minor' ? 'minor-revision' : 'major-revision';
     }
     const at = this.now();
-    const filePath = `artifacts/${input.stageId}/${input.artifactId}-${version}.md`;
+    // CR-005/REQ-037：存储真源=JSON 文档（MD 输入经 markdownToBlocks 无损转换；原 MD 不再是存储介质）。
+    const filePath = `artifacts/${input.stageId}/${input.artifactId}-${version}.json`;
+    // §8.3 版本号只增不改：版本文件/注册表条目已存在即冲突拒绝（禁覆盖——2026-12-26 实测缺陷教训）。
+    if (await this.storage.exists(filePath) || (existing?.versions ?? []).some(entry => entry.version === version)) {
+      throw new ValidationError([`${input.artifactId}@${version}: version file/registry entry already exists (§8.3 版本号只增不改——禁覆盖)`]);
+    }
     let content = input.content;
     if (content === undefined) {
       if (!input.contentBuilder) throw new ValidationError([`${input.artifactId}: content or contentBuilder required`]);
       content = input.contentBuilder(version);
     }
-    await this.storage.writeText(filePath, content);
+    const document = documentFromMarkdown(content, {
+      artifactId: input.artifactId,
+      version,
+      kind,
+      stageId: input.stageId,
+      workItemId: input.workItemId,
+      frozen: input.frozen ?? input.kind === 'confirm',
+      createdAt: at,
+      createdBy: input.author,
+      ...(input.dialogRef !== undefined ? { dialogRef: input.dialogRef } : {}),
+    });
+    await this.storage.writeJson(filePath, document);
     const record: ArtifactVersion = {
       artifactId: input.artifactId,
       version,
@@ -198,10 +236,34 @@ export class ArtifactService {
   }
 
   async readVersion(artifactId: string, version: string): Promise<string | null> {
+    const document = await this.readDocument(artifactId, version);
+    return document === null ? null : renderDocumentMarkdown(document);
+  }
+
+  /** 读产物 JSON 文档（CR-005 真源；未迁移工程的 MD 兜底——注册表路径或 .md 同名文件）。 */
+  async readDocument(artifactId: string, version: string): Promise<ArtifactDocument | null> {
     const entry = await this.listVersions(artifactId);
     const found = entry?.versions.find(candidate => candidate.version === version);
-    if (!found) return null;
-    return this.storage.readText(found.path);
+    if (!found || !entry) return null;
+    const loaded = await this.storage.readJson<unknown>(found.path);
+    if (loaded && isArtifactDocument(loaded.data)) return loaded.data;
+    // MD 兜底（未迁移工程/历史路径）：读 MD 文本构造文档（内容同源）。
+    const md = found.path.endsWith('.json')
+      ? await this.storage.readText(found.path.replace(/\.json$/, '.md'))
+      : await this.storage.readText(found.path);
+    if (md === null) return null;
+    return documentFromMarkdown(md, {
+      artifactId,
+      version,
+      kind: found.kind,
+      stageId: entry.stageId,
+      workItemId: entry.workItemId,
+      frozen: found.frozen,
+      createdAt: found.createdAt,
+      createdBy: found.createdBy,
+      ...(found.dialogRef !== undefined ? { dialogRef: found.dialogRef } : {}),
+      sourceMd: found.path,
+    });
   }
 
   async latestVersion(artifactId: string): Promise<string | null> {
@@ -224,9 +286,11 @@ export class ArtifactService {
   }): Promise<ExportRecord> {
     let content: string;
     if (input.recordType === 'requirement' || input.recordType === 'design') {
-      const source = await this.readVersion(input.id, input.version);
-      if (source === null) throw new NotFoundError(`artifact ${input.recordType}`, `${input.id}@${input.version}`);
-      content = source;
+      // CR-005：真 JSON→MD 转换（读 JSON 文档 → blocks→MD；未迁移工程 MD 兜底经 readDocument）。
+      const document = await this.readDocument(input.id, input.version);
+      if (document === null) throw new NotFoundError(`artifact ${input.recordType}`, `${input.id}@${input.version}`);
+      content = renderDocumentMarkdown(document);
+      if (!content.endsWith('\n')) content += '\n';
     } else if (input.recordType === 'test-record') {
       content = await this.renderTestRecordMarkdown(input.id, input.version);
     } else {
@@ -373,7 +437,9 @@ export class ArtifactService {
       const entry = loaded.data;
       const latest = entry.versions[entry.versions.length - 1];
       if (!latest) continue;
-      const recordType = entry.stageId === 'S01' ? 'requirement' : entry.stageId === 'S02' ? 'design' : null;
+      // CR-005：记录类型按产物 id 语义派生（验收场景→acceptance；需求卡→requirement；设计→design）。
+      const acceptance = /验收场景/.test(entry.artifactId);
+      const recordType = entry.stageId === 'S01' ? (acceptance ? 'acceptance' : 'requirement') : entry.stageId === 'S02' ? 'design' : null;
       if (recordType) result.push({ recordType, id: entry.artifactId, version: latest.version, title: entry.artifactId });
     }
     const workItemNames = await this.storage.listDir('process/workitems');

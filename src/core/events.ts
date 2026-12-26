@@ -16,7 +16,9 @@ export type SfEventType =
   | 'baseline.created'
   | 'release.created'
   | 'preview.changed'
-  | 'evidence.stale';
+  | 'evidence.stale'
+  | 'project.created'
+  | 'project.selected';
 
 export interface SfEvent<P = Record<string, unknown>> {
   type: SfEventType;

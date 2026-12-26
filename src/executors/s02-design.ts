@@ -3,6 +3,7 @@
  * 设计草案生成→机器自检（覆盖/依赖/范围，检查单须覆盖全部验收场景）→人工确认（模式相关）。
  */
 import type { AgentTask, JsonValue } from '../core/types.js';
+import { materialTaskInputs } from '../core/material-matrix.js';
 import type { ExitCheckResult, InputPackage, PostProcessResult, SfStageContext, StageExecutor } from '../core/stage-executor.js';
 import { validateChecklistCoverage, validateRequirementCoverage, type RegressionItem } from '../templates/index.js';
 
@@ -56,7 +57,8 @@ export class S02DesignExecutor implements StageExecutor {
         '模块依赖方向合规：适配层→领域层→内核；执行器→内核契约与模板；内核零宿主依赖（§11.2/REQ-015）',
         '不越界改动（REQ-010 范围外清单）',
       ],
-      inputs: inputs.data,
+      // CR-004/REQ-036：按步骤注入资料白名单（设计 §3.7；适配层据此过滤会话上下文与产物引用）。
+      inputs: { ...inputs.data, materials: materialTaskInputs(ctx.stageId) ?? null },
       budgetRemaining: ctx.budget.remaining(),
     };
   }

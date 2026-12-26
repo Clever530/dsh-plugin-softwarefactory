@@ -526,9 +526,26 @@ describe('deriveStageArtifacts（五卡）', () => {
   it('S03：stageEntry 摘要条目（门禁/准出/代码/返工/证据）', () => {
     const s03 = cards[2];
     expect(s03?.items.length).toBeGreaterThanOrEqual(4);
-    expect(s03?.items.some(item => item.name === '返工范围（CR-003）')).toBe(true);
+    expect(s03?.items.some(item => item.name === '返工范围')).toBe(true);
     expect(s03?.status).toContain('返工启动');
     expect(s03?.statusKind).toBe('warn');
+  });
+
+  it('S03：reworkPending2 优先（两轮并存取第二轮——CR-005 轮次）', () => {
+    const base = WORKITEM as unknown as Record<string, unknown>;
+    const stageEntry = base.stageEntry as Record<string, unknown>;
+    const s03Entry = {
+      ...(stageEntry.S03 as Record<string, unknown>),
+      reworkPending2: { startedAt: '2026-12-26T16:15:00+08:00', scope: '第二轮：CR-004 UI + CR-005 JSON 真源' },
+    };
+    const cards2 = deriveStageArtifacts({
+      workItem: { ...base, stageEntry: { ...stageEntry, S03: s03Entry } } as unknown as WorkItem,
+      model: loadProcessModel(),
+      requirementMd: REQUIREMENT_MD, scenarioMd: SCENARIO_MD, designMd: DESIGN_MD,
+      designFileLabel: 'd', requirementFileLabel: 'r', scenarioFileLabel: 's',
+    });
+    const s03 = cards2[2];
+    expect(s03?.items.some(item => item.name === '返工范围' && String(item.text).includes('第二轮'))).toBe(true);
   });
 
   it('S04/S05：未生成占位（不空白不报错，条目空 + 预期产物简述）', () => {
@@ -619,6 +636,40 @@ describe('buildOverview（端到端，只读验证）', () => {
     const recheck = overview.todos.groups.find(group => group.group === '待复查');
     expect(recheck?.items.some(item => item.id === 'recheck-S03')).toBe(false);
     expect(recheck?.items.some(item => item.id === 'recheck-evidence-S03')).toBe(true);
+  });
+
+  it('CR-005 JSON 真源：stageRefs 指向 .json → 读层 blocks 渲染 MD 后解析（与 MD 路径等价）', async () => {
+    const { documentFromMarkdown } = await import('../../domain/artifact-document.js');
+    const jsonRel = 'artifacts/S01/需求卡-WI-T-v2.0.json';
+    const jsonAbs = path.join(fixtureRoot, jsonRel.replace(/\//g, path.sep));
+    mkdirSync(path.dirname(jsonAbs), { recursive: true });
+    writeFileSync(jsonAbs, JSON.stringify(documentFromMarkdown(REQUIREMENT_MD, {
+      artifactId: '需求卡-WI-T', version: 'v2.0', kind: 'minor-revision', stageId: 'S01', workItemId: 'WI-T', frozen: false,
+      createdAt: '2026-12-26T16:00:00+08:00', createdBy: 'test-fixture',
+    })), 'utf8');
+    try {
+      const baseWorkItem = WORKITEM as unknown as Record<string, unknown>;
+      const jsonWorkItem = {
+        ...baseWorkItem,
+        stageRefs: {
+          ...(baseWorkItem.stageRefs as Record<string, unknown>),
+          S01: { ...(baseWorkItem.stageRefs as Record<string, Record<string, unknown>>).S01, requirementCard: jsonRel },
+        },
+      };
+      const storage = new FileStorageAdapter(fixtureRoot);
+      const overview = await buildOverview({
+        storage, workItems: [jsonWorkItem as unknown as WorkItem], model: loadProcessModel(),
+        pendingHumanNodes: [], traceLinks: [TRACE_LINK], openOpinions: [], stateVersion: 9,
+      });
+      // 解析结果与 MD 路径等价：5 条 REQ 条目；来源标签指向 .json（如实溯源）。
+      const s01 = overview.artifacts.find(card => card.stageId === 'S01');
+      expect(s01?.items).toHaveLength(5);
+      expect(s01?.src).toContain('需求卡-WI-T-v2.0.json');
+      expect(s01?.items.some(item => item.code === 'REQ-005')).toBe(true);
+    } finally {
+      rmSync(jsonAbs, { force: true });
+      rmSync(`${jsonAbs}.rev`, { force: true });
+    }
   });
 
   it('空工程（无产物/无基线）不报错：占位如实（REQ-021 未生成/无待办不空白）', async () => {

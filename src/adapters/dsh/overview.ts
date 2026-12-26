@@ -20,6 +20,11 @@
 import type { StorageAdapter } from '../../core/storage-interface.js';
 import type { TraceLink, WorkItem, WorkItemState } from '../../core/types.js';
 import { DEFAULT_GRAPH_COLUMNS, graphViewBox, layoutGraphNodes } from './graph-interaction.js';
+// CR-005（REQ-037）：展示辅助函数与 JSON 真源读取共用 domain/artifact-document 单一实现。
+import {
+  extractTokens, isArtifactDocument, moduleShortName, renderDocumentMarkdown, stripMarkdown,
+} from '../../domain/artifact-document.js';
+export { extractTokens, stripMarkdown };
 
 /** 状态机横条顺序（附录 A；merged/abandoned 为终态合列）。 */
 export const WORKITEM_STATE_ORDER: WorkItemState[] = ['confirming', 'designing', 'building', 'verifying', 'previewing'];
@@ -128,18 +133,18 @@ export const TRACE_NODE_TYPES: Record<string, { color: string; name: string }> =
 
 // ================= Markdown 解析（产物正文 → 结构化条目） =================
 
-/** 去除 Markdown 强调/行内码标记（展示用纯文本）。 */
-export function stripMarkdown(text: string): string {
-  return text
-    .replace(/\*\*/g, '')
-    .replace(/`/g, '')
-    .replace(/\\([|*_[\]])/g, '$1')
-    .trim();
-}
+/** 去除 Markdown 强调/行内码标记（展示用纯文本）——实现移入 domain/artifact-document（CR-005），此处再导出。 */
 
 /** 取全角括号前片段（版本号提取：「v1.3（冻结——…」→「v1.3」）。 */
 function firstSegment(text: string): string {
   return (text.split('（')[0] ?? '').trim();
+}
+
+/** 版本状态标签（如实显示：待确认 vs 冻结——版本文本含「待用户确认/待确认」→ 待确认；含「冻结」→ 冻结）。 */
+function versionFreezeLabel(versionText: string): '待确认' | '冻结' | '' {
+  if (/待用户确认|待确认/.test(versionText)) return '待确认';
+  if (/冻结/.test(versionText)) return '冻结';
+  return '';
 }
 
 interface MdSection { number: string; title: string; body: string; }
@@ -244,29 +249,7 @@ export function parseScenarioEntries(md: string): ScenarioEntry[] {
   return entries;
 }
 
-/**
- * 从文本提取 REQ/SC/RC 编号。写法区分（真实文档实测）：
- * - 「PREFIX-NNN」独立编号（「、」「，」分隔的逐个匹配）；
- * - 「PREFIX-NNN~MMN」/「PREFIX-NNN~PREFIX-MMN」范围 → 展开；
- * - 「PREFIX-NNN/MMN」同前缀列表续写 → 逐个收录不展开（REQ-012/013 → REQ-012+REQ-013）；
- * - 「PREFIX-NNN/PREFIX-MMM」完整前缀重复 → 各自独立匹配（REQ-013/REQ-018 不展开为区间）。
- */
-export function extractTokens(text: string): string[] {
-  const found = new Set<string>();
-  const pattern = /(REQ|SC|RC)-(\d{3})(?:(?:\s*[~～]\s*(?:\1-)?(\d{3}))|(?:\/\s*(\d{3})))?/g;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(text)) !== null) {
-    const prefix = match[1] as string;
-    const start = Number.parseInt(match[2] as string, 10);
-    found.add(`${prefix}-${String(start).padStart(3, '0')}`);
-    if (match[3]) {
-      const end = Number.parseInt(match[3], 10);
-      for (let i = start + 1; i <= end && i <= start + 200; i += 1) found.add(`${prefix}-${String(i).padStart(3, '0')}`);
-    }
-    if (match[4]) found.add(`${prefix}-${String(Number.parseInt(match[4], 10)).padStart(3, '0')}`);
-  }
-  return [...found].sort();
-}
+/** 从文本提取 REQ/SC/RC 编号——实现移入 domain/artifact-document（CR-005 单一来源），本文件顶部再导出。 */
 
 export interface DesignSectionNode { id: string; label: string; title: string; body: string; }
 
@@ -339,13 +322,7 @@ export function parseDesignSpec(md: string): {
   return { designSections, rcItems, modules, codeModules };
 }
 
-function moduleShortName(code: string): string {
-  const map: Record<string, string> = {
-    'sf-core': '内核', 'sf-domain': '领域服务', 'sf-executors-w5': '阶段执行器',
-    'sf-templates': '模板数据', 'sf-storage': '存储', 'sf-adapters-dsh': 'DSH 适配',
-  };
-  return map[code] ?? code;
-}
+/** 模块代码 → 展示短名——实现移入 domain/artifact-document（CR-005 单一来源），此处导入使用。 */
 
 /** 节文本中的 REQ 编号（排除「约束速览」汇总行——汇总索引非设计落点，派生规则见模块头注释）。 */
 export function sectionReqTokens(body: string): string[] {
@@ -883,7 +860,9 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
         src = `${input.requirementFileLabel}${input.scenarioFileLabel ? ` · ${input.scenarioFileLabel}` : ''}`;
         brief.push(`产物：需求卡${version ? ` ${version}` : ''}（${reqEntries.length} 条 REQ）· 验收场景（${scEntries.length} 条，frozen）`);
         brief.push(`门禁：${String(refs.status ?? state)}；基线：${firstSegment(String(refs.baselineRef ?? '—'))}`);
-        status = `已冻结 · ${version || '—'}`;
+        const freezeLabel = versionFreezeLabel(String(refs.version ?? ''));
+        status = `${freezeLabel === '待确认' ? '待确认' : '已冻结'} · ${version || '—'}`;
+        if (freezeLabel === '待确认') statusKind = 'warn';
       } else {
         const version = firstSegment(String(refs.version ?? ''));
         for (const module of design?.modules ?? []) {
@@ -894,7 +873,9 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
         src = input.designFileLabel;
         brief.push(`产物：设计说明${version ? ` ${version}` : ''}（含过程总览五模块设计）`);
         brief.push(`门禁：机器自检 ${String(refs.selfCheckResult ?? '—')} + 人工确认（${String(refs.confirmedDialogRef ?? '—').slice(0, 40)}）`);
-        status = `已冻结 · ${version || '—'}`;
+        const freezeLabel = versionFreezeLabel(String(refs.version ?? ''));
+        status = `${freezeLabel === '待确认' ? '待确认' : '已冻结'} · ${version || '—'}`;
+        if (freezeLabel === '待确认') statusKind = 'warn';
       }
       cards.push({
         stageId: stage.stageId, name: stage.name, purpose: stage.purpose,
@@ -907,7 +888,8 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
     const stageEntryRaw = (workItem as unknown as Record<string, unknown> | undefined)?.stageEntry as Record<string, unknown> | undefined;
     const stageEntry = stageEntryRaw?.[stage.stageId] as Record<string, unknown> | undefined;
     if (stageEntry) {
-      const rework = stageEntry.reworkPending as Record<string, unknown> | undefined;
+      // 返工轮次：reworkPending2（CR-005 轮，2026-12-26 起）优先；reworkPending（CR-003 轮）兜底。
+      const rework = (stageEntry.reworkPending2 ?? stageEntry.reworkPending) as Record<string, unknown> | undefined;
       const exit = stageEntry.exit as Record<string, unknown> | undefined;
       const isolation = stageEntry.isolation as Record<string, unknown> | undefined;
       const items: ArtifactItem[] = [
@@ -916,7 +898,7 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
         { code: '代码', name: '代码位置', text: `commit ${String((exit?.commit ?? '—') as string).slice(0, 7)} @ 分支 ${String((isolation as Record<string, unknown> | undefined)?.branch ?? '—')}（worktree 隔离 REQ-011）`, src: 'git worktree' },
       ];
       if (rework) {
-        items.push({ code: '返工', name: '返工范围（CR-003）', text: String(rework.scope ?? rework.reason ?? '—'), src: `WI-001.json#stageEntry.${stage.stageId}.reworkPending` });
+        items.push({ code: '返工', name: '返工范围', text: String(rework.scope ?? rework.reason ?? '—'), src: `WI-001.json#stageEntry.${stage.stageId}.reworkPending2` });
         items.push({ code: '证据', name: '旧证据状态', text: String(rework.evidenceStatus ?? '—'), src: 'REQ-013/§8.7' });
       }
       const started = rework?.startedAt ? `；返工启动 ${String(rework.startedAt).slice(5, 16).replace('T', ' ')}` : '';
@@ -1013,22 +995,33 @@ async function readProjectData(storage: StorageAdapter, workItem: WorkItem | und
     }
     return result;
   };
-  // 产物文件定位：stageRefs 优先，否则扫描目录取最新版本（版本排序）。
+  // 产物文件定位（CR-005/REQ-037：JSON 为存储真源）。stageRefs 优先，否则扫描目录取最新版本（版本排序，同版本 JSON 优先）。
+  // JSON 文档→blocks→MD 内存渲染（MD 解析规则复用既有解析器——等价性经迁移核验在案）；MD 为未迁移工程兜底。
+  const readArtifact = async (rel: string): Promise<string | null> => {
+    if (rel.endsWith('.json')) {
+      const loaded = await storage.readJson<unknown>(rel).catch(() => null);
+      if (!loaded || !isArtifactDocument(loaded.data)) return null;
+      return renderDocumentMarkdown(loaded.data);
+    }
+    return readTextSafe(rel);
+  };
   const locateArtifact = async (dir: string, keyword: string, refPath?: unknown): Promise<{ path: string; content: string } | null> => {
     if (typeof refPath === 'string' && refPath) {
-      const content = await readTextSafe(refPath);
+      const content = await readArtifact(refPath);
       if (content !== null) return { path: refPath, content };
     }
     const names = await storage.listDir(dir).catch(() => [] as string[]);
-    const candidates = names.filter(name => name.includes(keyword) && name.endsWith('.md'))
+    const candidates = names.filter(name => name.includes(keyword) && (name.endsWith('.md') || name.endsWith('.json')))
       .map(name => {
-        const version = /-v(\d+)\.(\d+)\.md$/.exec(name);
-        return version ? { name, major: Number.parseInt(version[1] as string, 10), minor: Number.parseInt(version[2] as string, 10) } : { name, major: 0, minor: 0 };
+        const version = /-v(\d+)\.(\d+)\.(json|md)$/.exec(name);
+        return version
+          ? { name, major: Number.parseInt(version[1] as string, 10), minor: Number.parseInt(version[2] as string, 10), json: version[3] === 'json' }
+          : { name, major: 0, minor: 0, json: name.endsWith('.json') };
       })
-      .sort((a, b) => a.major - b.major || a.minor - b.minor);
+      .sort((a, b) => a.major - b.major || a.minor - b.minor || Number(b.json) - Number(a.json));
     const latest = candidates[candidates.length - 1];
     if (!latest) return null;
-    const content = await readTextSafe(`${dir}/${latest.name}`);
+    const content = await readArtifact(`${dir}/${latest.name}`);
     return content !== null ? { path: `${dir}/${latest.name}`, content } : null;
   };
 
@@ -1130,16 +1123,24 @@ export async function buildOverview(input: BuildOverviewInput): Promise<Overview
     chips.push({ text: `state: ${workItem.state}`, kind: 'state' });
     const stageEntryRaw = (workItem as unknown as Record<string, unknown>).stageEntry as Record<string, unknown> | undefined;
     const s03 = stageEntryRaw?.S03 as Record<string, unknown> | undefined;
-    const reworkInfo = s03?.reworkPending as Record<string, unknown> | undefined;
+    const reworkInfo = (s03?.reworkPending2 ?? s03?.reworkPending) as Record<string, unknown> | undefined;
     if (reworkInfo?.startedAt && !reworkInfo.completedAt && workItem.state === 'building') {
-      chips.push({ text: 'S03 返工进行中（CR-003 UI 五模块）', kind: 'warn' });
+      chips.push({ text: 'S03 返工进行中（CR-004 UI + CR-005 JSON 真源）', kind: 'warn' });
     }
     const s01Ref = workItem.stageRefs?.S01 as Record<string, unknown> | undefined;
     const s02Ref = workItem.stageRefs?.S02 as Record<string, unknown> | undefined;
-    const s01Version = firstSegment(String(s01Ref?.version ?? ''));
-    const s02Version = firstSegment(String(s02Ref?.version ?? ''));
-    if (s01Version) chips.push({ text: `需求卡 ${s01Version} · 冻结`, kind: 'plain' });
-    if (s02Version) chips.push({ text: `设计 ${s02Version} · 冻结`, kind: 'plain' });
+    const s01VersionText = String(s01Ref?.version ?? '');
+    const s02VersionText = String(s02Ref?.version ?? '');
+    const s01Version = firstSegment(s01VersionText);
+    const s02Version = firstSegment(s02VersionText);
+    if (s01Version) {
+      const label = versionFreezeLabel(s01VersionText);
+      chips.push({ text: `需求卡 ${s01Version}${label ? ' · ' + label : ''}`, kind: label === '待确认' ? 'warn' : 'plain' });
+    }
+    if (s02Version) {
+      const label = versionFreezeLabel(s02VersionText);
+      chips.push({ text: `设计 ${s02Version}${label ? ' · ' + label : ''}`, kind: label === '待确认' ? 'warn' : 'plain' });
+    }
     if (baselineModule.current !== '—') chips.push({ text: `基线 ${baselineModule.current}`, kind: 'plain' });
     const used = workItem.budgetUsed;
     const limit = workItem.budget?.rounds;
@@ -1172,7 +1173,7 @@ export async function buildOverview(input: BuildOverviewInput): Promise<Overview
   if (workItem) {
     const stageEntryRaw = (workItem as unknown as Record<string, unknown>).stageEntry as Record<string, unknown> | undefined;
     const s03 = stageEntryRaw?.S03 as Record<string, unknown> | undefined;
-    const rework = s03?.reworkPending as Record<string, unknown> | undefined;
+    const rework = (s03?.reworkPending2 ?? s03?.reworkPending) as Record<string, unknown> | undefined;
     const exit = s03?.exit as Record<string, unknown> | undefined;
     detailEntries.push({
       label: '当前阶段', kind: 'warn',

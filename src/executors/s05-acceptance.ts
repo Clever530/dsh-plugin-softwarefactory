@@ -4,6 +4,7 @@
  * 试用/认可/合并/发布四个独立动作（REQ-014）；体验版变更走 PreviewChange 流程（REQ-020）。
  */
 import type { AgentTask, JsonValue, Run } from '../core/types.js';
+import { materialTaskInputs } from '../core/material-matrix.js';
 import type { ExitCheckResult, InputPackage, PostProcessResult, SfStageContext, StageExecutor } from '../core/stage-executor.js';
 import type { HandoverPackage } from '../core/types.js';
 
@@ -70,7 +71,8 @@ export class S05AcceptanceExecutor implements StageExecutor {
         'REQ-020：体验版变更生成 PreviewChange；触及验收场景/边界升级 CR；替换试用中版本须用户知悉',
         '放弃不影响原版本；关键人工节点默认禁止跳过（§4.4）',
       ],
-      inputs: inputs.data,
+      // CR-004/REQ-036：按步骤注入资料白名单（设计 §3.7；适配层据此过滤会话上下文与产物引用）。
+      inputs: { ...inputs.data, materials: materialTaskInputs(ctx.stageId) ?? null },
       handover,
       budgetRemaining: ctx.budget.remaining(),
     };

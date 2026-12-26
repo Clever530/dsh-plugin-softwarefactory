@@ -1,7 +1,7 @@
 /**
  * 评审与变更流程测试（§6 评审循环；§7 CR 状态机/审批分级/执行验证）。
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -9,7 +9,7 @@ import { EventBus } from '../core/events.js';
 import { FileStorageAdapter } from '../storage/file-storage.js';
 import { ChangeService } from './change-service.js';
 import { ReviewService } from './review-service.js';
-import { ValidationError } from '../core/errors.js';
+import { NotFoundError, ValidationError } from '../core/errors.js';
 
 const tempRoots: string[] = [];
 
@@ -143,5 +143,23 @@ describe('CR 流程（§7.2/§7.5/§7.6）', () => {
     const changes = new ChangeService(new FileStorageAdapter(makeRoot()), new EventBus());
     const cr = await changes.create({ title: 't', description: 'd', requester: 'u', targets: [], reason: 'r', riskLevel: 'L2' });
     await expect(changes.transition(cr.crId, 'approved')).rejects.toThrow();
+  });
+
+  it('变更域设置（CR-004/REQ-035）：合法域写入+审计；越域值拒绝；未知 CR 拒绝', async () => {
+    const root = makeRoot();
+    const storage = new FileStorageAdapter(root);
+    const changes = new ChangeService(storage, new EventBus());
+    const cr = await changes.create({ title: 't', description: 'd', requester: 'u', targets: [], reason: 'r', riskLevel: 'L2', domains: ['requirement'] });
+    expect(cr.domains).toEqual(['requirement']);
+    const updated = await changes.setDomains(cr.crId, ['requirement', 'design'], 'conv:dom');
+    expect(updated.domains).toEqual(['requirement', 'design']);
+    // 审计留痕（before/after domains）。
+    const auditText = readFileSync(path.join(root, 'process', 'audit.log'), 'utf8');
+    expect(auditText).toContain('domains=requirement,design');
+    expect(auditText).toContain('conv:dom');
+    // 越域值拒绝。
+    await expect(changes.setDomains(cr.crId, ['unknown-domain'])).rejects.toThrow(ValidationError);
+    // 未知 CR 拒绝。
+    await expect(changes.setDomains('CR-999', ['code'])).rejects.toThrow(NotFoundError);
   });
 });

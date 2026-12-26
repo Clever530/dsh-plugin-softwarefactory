@@ -8,6 +8,10 @@
  * - 级联展开（2 跳）：只沿同向延伸——由上游链只再往上游、由下游链只再往下游；
  *   不点亮「前向节点的后向节点」交叉关联（与选中节点直连的除外，其已在一跳集合内）（v0.5 反馈④）；
  * - 下级全量（desc-btn）：点亮选中节点的全部下级（传递下游闭包）（v0.6 反馈⑤）；
+ *   2026-12-26 用户确认修订：追加语义——与一跳/级联集合并集使用（mergeHighlight），
+ *   只多选择该节点下级的所有节点，不取消上级与既有选择；
+ * - 节点全量（node-full，用户确认 2026-12-26）：该节点的全部上级+全部下级都选择/点亮
+ *   （传递上下游，nodeFullClosure = upClosure ∪ descClosure）；与下级全量互斥；
  * - 边高亮：与选中节点关联的边，或两端都在集合内的边点亮，其余淡出（基线纳入边 bl-ink 淡线，选中基线时点亮）。
  *
  * 零依赖：纯函数，无 DOM/无宿主/无第三方（REQ-022 零运行时依赖渲染）。
@@ -87,6 +91,55 @@ export function descClosure(adjacency: GraphAdjacency, root: string): Record<str
     frontier = next;
   }
   return set;
+}
+
+/**
+ * 高亮集合合并（追加语义，用户确认 2026-12-26）：base 优先（保留 base 的跳数标注），
+ * extra 仅补充 base 没有的成员。「下级全量」= hopSet ∪ descClosure——多选择该节点下级的
+ * 所有节点，不取消上级与既有选择。
+ */
+export function mergeHighlight(base: Record<string, number>, extra: Record<string, number>): Record<string, number> {
+  const merged: Record<string, number> = {};
+  for (const id of Object.keys(base)) {
+    const value = base[id];
+    if (value !== undefined) merged[id] = value;
+  }
+  for (const id of Object.keys(extra)) {
+    const value = extra[id];
+    if (value !== undefined && !(id in merged)) merged[id] = value;
+  }
+  return merged;
+}
+
+/**
+ * 上级全量（传递上游闭包）：只沿 dir==='up' 扩展；与 descClosure 对称（节点全量用，
+ * 用户确认 2026-12-26）。环安全（自环/互环不死循环）。
+ */
+export function upClosure(adjacency: GraphAdjacency, root: string): Record<string, number> {
+  const set: Record<string, number> = {};
+  set[root] = 0;
+  let frontier = [root];
+  while (frontier.length > 0) {
+    const next: string[] = [];
+    for (const current of frontier) {
+      for (const item of adjacency[current] ?? []) {
+        if (item.dir === 'up' && !(item.other in set)) {
+          set[item.other] = 1;
+          next.push(item.other);
+        }
+      }
+    }
+    frontier = next;
+  }
+  return set;
+}
+
+/**
+ * 节点全量（用户确认 2026-12-26）：该节点的全部上级（传递上游）与全部下级（传递下游）
+ * 都选择/点亮。= upClosure ∪ descClosure（root 跳数 0）。
+ */
+export function nodeFullClosure(adjacency: GraphAdjacency, root: string): Record<string, number> {
+  return mergeHighlight(upClosure(adjacency, root), descClosure(adjacency, root));
 }
 
 /**

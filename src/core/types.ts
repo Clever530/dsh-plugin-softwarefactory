@@ -326,6 +326,9 @@ export interface ChangeRequest {
   proposerImpact?: string;
   attachments?: string[];
   status: CrStatus;
+  /** 变更域（CR-004/设计 §4：requirement/design/code/test/acceptance——需求提出者工作区变更域排序依据，REQ-035）。 */
+  domains?: string[];
+  domainsNote?: string;
 }
 
 /** CR 状态机（§7.2）。 */

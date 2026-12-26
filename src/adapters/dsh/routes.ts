@@ -7,6 +7,8 @@
 import type { DshWebRequest, DshWebResponse } from './context.js';
 import type { SfRuntime } from '../../runtime.js';
 import { buildOverview } from './overview.js';
+import { buildWorkspaceData, type WorkspaceChangeInfo } from './workspace.js';
+import { isArtifactDocument, renderDocumentMarkdown } from '../../domain/artifact-document.js';
 
 let stateVersion = 0;
 
@@ -167,6 +169,83 @@ export async function handleOverviewRoute(runtime: SfRuntime, res: DshWebRespons
   }
 }
 
+/**
+ * GET /sf/workspace：需求提出者工作区只读聚合（CR-004/REQ-026~036，设计 §3.7；预览 v0.2）。
+ * 项目列表 + 六模块生命周期 + 显示顺序 + 资料权限矩阵 + 变更域。只读（REQ-016 写路径不变）。
+ */
+export async function handleWorkspaceRoute(runtime: SfRuntime, res: DshWebResponse): Promise<void> {
+  try {
+    const workItems = runtime.engine.listWorkItems();
+    const registryProjects = await runtime.projects.list();
+    // 当前项目派生记录（登记表缺当前项目时补入——只读派生，不落盘）。
+    const meta = await runtime.storage.readJson<Record<string, unknown>>('sf.json').catch(() => null);
+    const projects = [...registryProjects];
+    if (meta?.data) {
+      const currentId = String(meta.data.projectId ?? 'current');
+      const covered = projects.some(project => project.projectId === currentId || project.rootPath === runtime.projectRoot);
+      if (!covered) {
+        projects.unshift({
+          projectId: currentId,
+          name: String(meta.data.name ?? '当前项目'),
+          rootPath: runtime.projectRoot,
+          createdAt: String(meta.data.createdAt ?? ''),
+          lastOpenedAt: String(meta.data.updatedAt ?? ''),
+        });
+      }
+    }
+    const changes: WorkspaceChangeInfo[] = (await runtime.changes.list()).map(cr => ({
+      crId: cr.crId, title: cr.title, status: cr.status, riskLevel: cr.riskLevel,
+      ...(cr.domains !== undefined ? { domains: cr.domains } : {}),
+    }));
+    const data = await buildWorkspaceData({
+      storage: runtime.storage, workItems, projects, changes, stateVersion,
+    });
+    json(res, 200, data);
+  } catch (err) {
+    json(res, 500, { ok: false, error: 'internal', message: String(err) });
+  }
+}
+
+/** 文件名版本号提取（需求卡-WI-001-v1.5.json → v1.5）。 */
+function versionFromFileName(name: string): string {
+  const match = /-v(\d+\.\d+)/.exec(name);
+  return match ? `v${match[1]}` : '';
+}
+
+/**
+ * GET /sf/artifact?stage=S01|...|S05：查看视图内容源（CR-004/REQ-029/030「可全部缩放」）。
+ * 返回该阶段全部产物文件（JSON 真源→MD 渲染；未迁移工程 MD 兜底——CR-005 读层同模式）。只读。
+ */
+export async function handleArtifactRoute(runtime: SfRuntime, url: URL, res: DshWebResponse): Promise<void> {
+  try {
+    const stage = url.searchParams.get('stage') ?? '';
+    if (!/^S0[1-5]$/.test(stage)) {
+      json(res, 400, { ok: false, error: 'validation', message: 'stage 须为 S01~S05' });
+      return;
+    }
+    const names = (await runtime.storage.listDir(`artifacts/${stage}`).catch(() => [] as string[]))
+      .filter(name => name.endsWith('.json') || name.endsWith('.md'))
+      .sort();
+    const files: Array<{ name: string; version: string; markdown: string }> = [];
+    for (const name of names) {
+      const rel = `artifacts/${stage}/${name}`;
+      let markdown = '';
+      if (name.endsWith('.json')) {
+        const loaded = await runtime.storage.readJson<unknown>(rel).catch(() => null);
+        markdown = loaded && isArtifactDocument(loaded.data)
+          ? renderDocumentMarkdown(loaded.data as never)
+          : JSON.stringify(loaded?.data ?? loaded ?? {}, null, 2);
+      } else {
+        markdown = (await runtime.storage.readText(rel).catch(() => null)) ?? '';
+      }
+      files.push({ name, version: versionFromFileName(name), markdown });
+    }
+    json(res, 200, { ok: true, stage, files });
+  } catch (err) {
+    json(res, 500, { ok: false, error: 'internal', message: String(err) });
+  }
+}
+
 export async function handleActionRoute(runtime: SfRuntime, body: Record<string, unknown>, res: DshWebResponse): Promise<void> {
   const action = typeof body.action === 'string' ? body.action : '';
   try {
@@ -243,6 +322,40 @@ export async function handleActionRoute(runtime: SfRuntime, body: Record<string,
       json(res, 200, { ok: true, decisionId });
       return;
     }
+    if (action === 'create-project') {
+      // 新建项目（REQ-026/SC-017）：服务端建目录骨架+初始化+登记；客户端随后 DSH 原生 workspaces.create+startSession。
+      const name = body.name as string | undefined;
+      if (!name) {
+        json(res, 400, { ok: false, error: 'validation', message: 'create-project 需要 name' });
+        return;
+      }
+      const project = await runtime.projects.create({ name, dialogRef: body.dialogRef as string | undefined });
+      json(res, 200, { ok: true, project });
+      return;
+    }
+    if (action === 'select-project') {
+      // 项目选择（REQ-026）：服务端更新 lastOpenedAt+审计；客户端 DSH 原生切换工作区与会话。
+      const projectId = body.projectId as string | undefined;
+      if (!projectId) {
+        json(res, 400, { ok: false, error: 'validation', message: 'select-project 需要 projectId' });
+        return;
+      }
+      const project = await runtime.projects.select(projectId, body.dialogRef as string | undefined);
+      json(res, 200, { ok: true, project });
+      return;
+    }
+    if (action === 'set-cr-domains') {
+      // 变更域设置（REQ-035）：工作区变更域勾选 → CR.domains → 模块重排序。
+      const crId = body.crId as string | undefined;
+      const domains = Array.isArray(body.domains) ? (body.domains as unknown[]).map(String) : undefined;
+      if (!crId || !domains) {
+        json(res, 400, { ok: false, error: 'validation', message: 'set-cr-domains 需要 crId/domains' });
+        return;
+      }
+      const cr = await runtime.changes.setDomains(crId, domains, body.dialogRef as string | undefined);
+      json(res, 200, { ok: true, crId: cr.crId, domains: cr.domains });
+      return;
+    }
     json(res, 404, { ok: false, error: 'unknown-action', message: action });
   } catch (err) {
     json(res, 500, { ok: false, error: 'internal', message: String(err) });
@@ -275,6 +388,14 @@ export async function handleRequest(
   }
   if (method === 'GET' && path === '/overview') {
     await handleOverviewRoute(runtime, res);
+    return;
+  }
+  if (method === 'GET' && path === '/workspace') {
+    await handleWorkspaceRoute(runtime, res);
+    return;
+  }
+  if (method === 'GET' && path === '/artifact') {
+    await handleArtifactRoute(runtime, url, res);
     return;
   }
   if (method === 'POST' && path === '/action') {

@@ -16,6 +16,10 @@ window.__ModuleLoader__.load({
     const NS = 'dsh-plugin-softwarefactory';
     const PANEL_ID = 'software-factory';
 
+    // DSH Client 上下文（apply 捕获）——新建项目/项目选择原生链路（设计 §3.7，2026-12-26T15:44 cordis_inspect 核实）：
+    // ctx.workspaces.create({path}) → ctx.uiWorkspace.startSession/openWorkspace/connectWorkspace；不可用时优雅降级（服务端登记已生效）。
+    let dshCtx = null;
+
     const DICT = {
       zh: {
         panel: '软件工厂',
@@ -64,6 +68,16 @@ window.__ModuleLoader__.load({
         ovTodoLv1: '一级页面',
         ovCascade: '级联展开（2 跳）',
         ovDescBtn: '下级全量',
+        ovDescOn: '下级全量：开（点击关闭）',
+        ovDescModeOn: '下级全量模式已开启：点击图中任一节点，点亮其全部下级节点（传递下游）。',
+        ovDescModeOff: '下级全量模式已关闭。',
+        ovDescLit: '下级全量追加点亮 {n} 个下级节点（传递下游，上级选择保留）',
+        ovCloseDetail: '✕ 退出条目详情',
+        ovChainBtn: '节点全量',
+        ovChainOn: '节点全量：开（点击关闭）',
+        ovChainModeOn: '节点全量模式已开启：点击图中任一节点，点亮其全部上级与下级节点（传递上下游）。',
+        ovChainModeOff: '节点全量模式已关闭。',
+        ovChainLit: '节点全量选择 {u} 个上级与 {d} 个下级节点（传递上下游）',
         ovReset: '复位',
         ovTraceEmpty: '（追溯图暂无数据）',
         ovNoTodos: '无待办',
@@ -78,6 +92,38 @@ window.__ModuleLoader__.load({
         ovNodesSuffix: '节点',
         ovEdgesSuffix: '条边',
         ovTraceHint: '点击节点查看关联（一跳高亮，可级联/下级全量）；基线纳入关联为淡线（选中基线点亮）。',
+        // 需求提出者工作区（CR-004/REQ-026~036；预览 v0.2）
+        wsTitle: '需求提出者工作区',
+        wsCurrentProject: '当前项目',
+        wsNewProject: '＋ 新建项目',
+        wsProjectNamePlaceholder: '新项目名（工作区根下创建→登记→自动开启新对话）',
+        wsCreateProject: '创建',
+        wsFlowPosition: '流程位置',
+        wsSortMode: '排序',
+        wsSortNormal: '常态',
+        wsSortChange: '变更态',
+        wsChangeDomains: '变更域',
+        wsNotStarted: '未进行',
+        wsStateOk: '可用',
+        wsStateGone: '入口已消失',
+        wsStateNone: '未开始',
+        wsStatePending: '进行中',
+        wsMaterialMatrix: '资料调用权限矩阵（REQ-036 · Q9/Q10 已裁决版）',
+        wsMatrixInitialChat: '初始聊天',
+        wsMatrixInitialChatNote: '每一步的基础资料，均可调用（Q9 总则，已裁决）',
+        wsMatrixDeniedNote: '越权调用将被拒绝并记录（MaterialAccessRecord）；对话/产物引用由 MaterialPolicy 白名单过滤。',
+        wsZoomTitle: '查看',
+        wsZoom: '缩放',
+        wsZoomReset: '重置',
+        wsZoomClose: '✕ 关闭',
+        wsZoomLoading: '读取产物…',
+        wsZoomEmpty: '该阶段暂无产物',
+        wsChangeDomainsTitle: '变更域设置（REQ-035 排序依据）',
+        wsChangeDomainsNone: '暂无 CR——变更经工作区新建对话发起（⑥ 变更模块）。',
+        wsChangeDomainsSave: '保存变更域',
+        wsDialogueHint: '生成/修改/测试等写操作经对话完成（单写者调度 REQ-016）；左侧对话为 DSH 原生会话视图。',
+        wsWorkspaceError: '工作区读取失败：',
+        wsNoWorkspace: '宿主未提供 /sf/workspace 路由（请更新插件版本后重载窗口）。',
       },
       en: {
         panel: 'Software Factory',
@@ -125,6 +171,16 @@ window.__ModuleLoader__.load({
         ovTodoLv1: 'Top-level',
         ovCascade: 'Cascade (2 hops)',
         ovDescBtn: 'All downstream',
+        ovDescOn: 'All downstream: on (click to close)',
+        ovDescModeOn: 'All-downstream mode is on: click any node to light up all of its downstream nodes (transitive closure).',
+        ovDescModeOff: 'All-downstream mode is off.',
+        ovDescLit: 'All downstream adds {n} downstream nodes (transitive closure; upstream selection kept)',
+        ovCloseDetail: '✕ Close item detail',
+        ovChainBtn: 'Full chain',
+        ovChainOn: 'Full chain: on (click to close)',
+        ovChainModeOn: 'Full-chain mode is on: click any node to light up all of its upstream and downstream nodes (transitive both ways).',
+        ovChainModeOff: 'Full-chain mode is off.',
+        ovChainLit: 'Full chain selects {u} upstream and {d} downstream nodes (transitive both ways)',
         ovReset: 'Reset',
         ovTraceEmpty: '(trace graph has no data yet)',
         ovNoTodos: 'No to-dos',
@@ -139,6 +195,38 @@ window.__ModuleLoader__.load({
         ovNodesSuffix: ' nodes',
         ovEdgesSuffix: ' edges',
         ovTraceHint: 'Click a node to inspect links (1-hop highlight, cascade / all-downstream available); baseline inclusion links render faint (lit when the baseline is selected).',
+        // Requester workspace (CR-004/REQ-026~036; preview v0.2)
+        wsTitle: 'Requester workspace',
+        wsCurrentProject: 'Current project',
+        wsNewProject: '+ New project',
+        wsProjectNamePlaceholder: 'New project name (created under workspace root → registered → new conversation)',
+        wsCreateProject: 'Create',
+        wsFlowPosition: 'Flow position',
+        wsSortMode: 'Order',
+        wsSortNormal: 'Normal',
+        wsSortChange: 'Change mode',
+        wsChangeDomains: 'Change domains',
+        wsNotStarted: 'Not started',
+        wsStateOk: 'Available',
+        wsStateGone: 'Entry consumed',
+        wsStateNone: 'Not started',
+        wsStatePending: 'In progress',
+        wsMaterialMatrix: 'Material access matrix (REQ-036 · Q9/Q10 ruled)',
+        wsMatrixInitialChat: 'Initial chat',
+        wsMatrixInitialChatNote: 'Base material for every step, always callable (Q9 general rule, ruled)',
+        wsMatrixDeniedNote: 'Out-of-whitelist calls are denied and recorded (MaterialAccessRecord); dialogue/artifact references filtered by MaterialPolicy.',
+        wsZoomTitle: 'View',
+        wsZoom: 'Zoom',
+        wsZoomReset: 'Reset',
+        wsZoomClose: '✕ Close',
+        wsZoomLoading: 'Loading artifacts…',
+        wsZoomEmpty: 'No artifacts in this stage',
+        wsChangeDomainsTitle: 'Change domains (REQ-035 ordering basis)',
+        wsChangeDomainsNone: 'No CR yet — changes start via a new workspace conversation (module ⑥).',
+        wsChangeDomainsSave: 'Save domains',
+        wsDialogueHint: 'Generate/modify/test writes happen via dialogue (single-writer REQ-016); left pane is the DSH native session view.',
+        wsWorkspaceError: 'Workspace fetch failed: ',
+        wsNoWorkspace: 'Host does not serve /sf/workspace (update the plugin and reload the window).',
       },
     };
 
@@ -161,6 +249,20 @@ window.__ModuleLoader__.load({
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify(Object.assign({ action }, payload || {})),
       });
+      return res.json();
+    }
+
+    // 需求提出者工作区（CR-004）：/sf/workspace 只读聚合 + /sf/artifact 查看视图内容源。
+    async function fetchWorkspace() {
+      const res = await fetch(API + '/workspace', { headers: { accept: 'application/json' } });
+      if (res.status === 404) throw new Error('NO_ROUTE');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }
+
+    async function fetchArtifact(stage) {
+      const res = await fetch(API + '/artifact?stage=' + encodeURIComponent(stage), { headers: { accept: 'application/json' } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }
 
@@ -263,13 +365,34 @@ window.__ModuleLoader__.load({
       '.sf-art-code { font-family:Consolas,monospace; font-weight:700; font-size:11.5px; color:#3b82f6; white-space:nowrap; }',
       '.sf-art-nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }',
       '.sf-art-grp { font-size:10.5px; opacity:.55; white-space:nowrap; }',
-      '.sf-art-detail { display:flex; gap:0; margin-top:8px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25));',
-      '  border-radius:10px; overflow:hidden; height:214px; }',
-      '.sf-art-rail { width:210px; flex-shrink:0; border-right:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25));',
-      '  overflow:auto; padding:6px; background:rgba(128,128,128,.05); }',
-      '.sf-art-rail .sf-art-row { padding:4px 6px; }',
-      '.sf-art-body { flex:1; min-width:0; overflow:auto; padding:10px 14px; }',
-      '.sf-art-body h4 { margin:0 0 6px; font-size:13px; }',
+      // v0.6 定稿（用户确认稿）：条目详情 = 竖排磁贴竖轴（118px）+ 详情框（idhead/✕退出 + idtext + issrc），
+      // 打开详情时卡内条目列表/标签/简述说明隐藏，内容区整体切换为预览形态（v0.6 .art-card.idetail 规则）。
+      '.sf-art-detail { display:flex; gap:12px; margin-top:4px; }',
+      '.sf-art-rail { display:flex; flex-direction:column; gap:6px; width:118px; flex-shrink:0;',
+      '  max-height:214px; overflow-y:auto; padding-right:4px; }',
+      '.sf-art-tile { border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); border-radius:8px;',
+      '  background:transparent; cursor:pointer; padding:4px 8px; font-family:inherit; text-align:left; width:100%; color:inherit; }',
+      '.sf-art-tile:hover { border-color:rgba(37,99,235,.5); }',
+      '.sf-art-tile .c { font-family:Consolas,monospace; font-weight:700; font-size:11.5px; opacity:.65;',
+      '  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+      '.sf-art-tile .n { font-size:10.5px; opacity:.65; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+      '.sf-art-tile.active { border-color:rgba(37,99,235,.5); background:rgba(37,99,235,.08); }',
+      '.sf-art-tile.active .c { color:#3b82f6; opacity:1; }',
+      '.sf-art-body { flex:1; min-width:0; max-height:214px; overflow-y:auto;',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25));',
+      '  border-radius:8px; padding:10px 14px; background:rgba(128,128,128,.05); }',
+      '.sf-art-idhead { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }',
+      '.sf-art-idhead .t { font-size:13.5px; font-weight:700; }',
+      '.sf-art-idhead .t b { color:#3b82f6; font-family:Consolas,monospace; margin-right:6px; }',
+      '.sf-art-idhead .grp { font-weight:400; opacity:.6; font-size:12px; }',
+      '.sf-art-close { border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); border-radius:8px;',
+      '  padding:3px 10px; font-size:12px; cursor:pointer; font-family:inherit; background:transparent; color:inherit; }',
+      '.sf-art-close:hover { border-color:rgba(248,113,113,.6); color:rgb(248,113,113); }',
+      '.sf-art-idtext { font-size:13px; }',
+      '.sf-art-issrc { margin-top:8px; font-size:11.5px; opacity:.55; }',
+      '.sf-art-issrc code { font-family:Consolas,monospace; }',
+      '.sf-art-card.idetail .sf-art-items-label, .sf-art-card.idetail .sf-art-items,',
+      '.sf-art-card.idetail .sf-art-note { display:none; }',
       '.sf-entry { display:flex; gap:8px; padding:3px 0; font-size:12.5px; align-items:baseline; }',
       '.sf-el { flex-shrink:0; font-weight:600; opacity:.65; min-width:64px; }',
       '.sf-ev { min-width:0; word-break:break-all; }',
@@ -338,6 +461,41 @@ window.__ModuleLoader__.load({
       '.sf-ev-ok { color:#059669; }',
       '.sf-ev-warn { color:#d97706; }',
       '.sf-ev-info { color:#3b82f6; }',
+      // ===== 需求提出者工作区（CR-004；预览 v0.2 布局；复用宿主令牌与 .sf-ov 基础类） =====
+      '.sf-ws { display:flex; flex-direction:column; gap:12px; }',
+      '.sf-ws-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }',
+      '.sf-ws-bar select { border-radius:8px; padding:4px 8px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4));',
+      '  background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.12)); color:inherit; font-size:12px; max-width:220px; }',
+      '.sf-ws-bar input { border-radius:8px; padding:4px 8px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4));',
+      '  background:transparent; color:inherit; font-size:12px; min-width:180px; }',
+      '.sf-ws-chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }',
+      '.sf-ws-card { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:12px 16px; }',
+      '.sf-ws-card h4 { margin:0 0 6px; font-size:13px; font-weight:700; display:flex; align-items:center; gap:8px; }',
+      '.sf-ws-card .sf-ws-note { font-size:12px; opacity:.65; margin:4px 0; }',
+      '.sf-ws-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }',
+      '.sf-ws-state { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4)); }',
+      '.sf-ws-state[data-s="ok"] { border-color:rgba(52,211,153,.7); color:#34d399; }',
+      '.sf-ws-state[data-s="gone"] { border-color:rgba(128,128,128,.5); opacity:.7; }',
+      '.sf-ws-state[data-s="pending"] { border-color:rgba(37,99,235,.6); color:#3b82f6; }',
+      '.sf-ws-state[data-s="none"] { opacity:.6; }',
+      '.sf-ws-hidden-bar { font-size:12px; opacity:.7; padding:6px 10px; border-radius:8px;',
+      '  border:1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.35)); }',
+      '.sf-ws-matrix { display:flex; flex-direction:column; gap:4px; }',
+      '.sf-ws-matrix-row { display:flex; gap:8px; align-items:baseline; font-size:12px; flex-wrap:wrap; }',
+      '.sf-ws-matrix-row b { min-width:72px; }',
+      '.sf-ws-modal-mask { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center;',
+      '  justify-content:center; z-index:1000; }',
+      '.sf-ws-modal { background:var(--dsw-alias-bg-primary, #fff); border-radius:12px; padding:14px 18px;',
+      '  max-width:min(860px, 92vw); max-height:86vh; display:flex; flex-direction:column; gap:8px;',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); }',
+      '.sf-ws-modal-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }',
+      '.sf-ws-modal-head .sf-ws-modal-title { font-weight:700; font-size:14px; }',
+      '.sf-ws-modal-body { overflow:auto; flex:1; }',
+      '.sf-ws-modal-body pre { white-space:pre-wrap; word-break:break-word; margin:0; font-family:inherit;',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:8px; padding:10px; }',
+      '.sf-ws-filetabs { display:flex; gap:6px; flex-wrap:wrap; }',
+      '.sf-ws-check { display:flex; gap:6px; align-items:center; font-size:12px; }',
     ].join('\n');
 
     function SfIcon() {
@@ -372,6 +530,263 @@ window.__ModuleLoader__.load({
             },
           }, t('submitFeedback')),
           sent ? h('span', { className: 'sf-dim' }, sent) : null));
+    }
+
+    // ================= 需求提出者工作区（CR-004/REQ-026~036；预览 v0.2 布局；数据 = /sf/workspace 只读派生） =================
+
+    const WS_MODULE_NUM = { requirement: '①', design: '②', code: '③', test: '④', acceptance: '⑤', change: '⑥' };
+    // 查看动作 → 阶段（/sf/artifact 内容源）；变更域弹窗由 ⑥ 变更模块触发。
+    const WS_VIEW_STAGE = { 'req-view': 'S01', 'design-view': 'S02', 'code-view': 'S03', 'test-cases-view': 'S04', 'test-results': 'S04' };
+    const WHITELIST_LABELS = {
+      'initial-chat': '初始聊天', requirement: '需求', design: '设计', code: '代码',
+      preview: '体验版', feedback: '反馈', cr: 'CR', baseline: '基线', history: '历史',
+    };
+    // 导出类型映射（文件名 → export-markdown recordType；验收场景不在导出枚举内 → null）。
+    function exportTypeOf(name) {
+      if (/^需求卡/.test(name)) return 'requirement';
+      if (/^设计说明/.test(name)) return 'design';
+      if (/^测试记录/.test(name)) return 'test-record';
+      if (/^验收/.test(name) && !/^验收场景/.test(name)) return 'acceptance';
+      return null;
+    }
+    function exportIdOf(name) {
+      const match = /-(WI-\d+)-v/.exec(name);
+      return match ? match[1] : '';
+    }
+
+    /** 查看视图（REQ-029/030「可全部缩放」）：产物内容 50%~200% 缩放 + 按需导出（REQ-019）。 */
+    function ZoomModal(props) {
+      const t = props.t;
+      const [files, setFiles] = React.useState(null);
+      const [error, setError] = React.useState(null);
+      const [zoom, setZoom] = React.useState(100);
+      const [selected, setSelected] = React.useState(0);
+      React.useEffect(() => {
+        let stopped = false;
+        fetchArtifact(props.stage)
+          .then(data => { if (!stopped) { setFiles(data.files || []); setError(null); } })
+          .catch(err => { if (!stopped) setError(String(err && err.message ? err.message : err)); });
+        return () => { stopped = true; };
+      }, [props.stage]);
+      const file = files && files.length > 0 ? files[Math.min(selected, files.length - 1)] : null;
+      const type = file ? exportTypeOf(file.name) : null;
+      return h('div', { className: 'sf-ws-modal-mask', onClick: props.onClose },
+        h('div', { className: 'sf-ws-modal', onClick: ev => ev.stopPropagation() },
+          h('div', { className: 'sf-ws-modal-head' },
+            h('span', { className: 'sf-ws-modal-title' }, t('wsZoomTitle'), ' · ', props.stage),
+            h('span', { className: 'sf-dim' }, t('wsZoom'), ':'),
+            h('input', { type: 'range', min: 50, max: 200, step: 10, value: zoom, onChange: ev => setZoom(Number(ev.target.value)) }),
+            h('span', null, zoom, '%'),
+            h('button', { className: 'sf-btn', onClick: () => setZoom(100) }, t('wsZoomReset')),
+            file && type && exportIdOf(file.name) ? h('button', {
+              className: 'sf-btn', disabled: props.busy,
+              onClick: () => props.onAction('export-markdown', {
+                recordType: type, id: exportIdOf(file.name), version: file.version, exporter: 'requester-workspace',
+              }),
+            }, t('exportMd')) : null,
+            h('button', { className: 'sf-btn', onClick: props.onClose }, t('wsZoomClose'))),
+          files && files.length > 1 ? h('div', { className: 'sf-ws-filetabs' },
+            files.map((f, i) => h('button', {
+              key: f.name, className: 'sf-btn' + (i === selected ? ' active' : ''), onClick: () => setSelected(i),
+            }, f.name))) : null,
+          h('div', { className: 'sf-ws-modal-body' },
+            error ? h('div', { className: 'sf-err' }, error) :
+              !files ? h('div', { className: 'sf-dim' }, t('wsZoomLoading')) :
+                !file ? h('div', { className: 'sf-dim' }, t('wsZoomEmpty')) :
+                  h('pre', { style: { fontSize: (13 * zoom / 100) + 'px' } }, file.markdown || t('wsZoomEmpty')))));
+    }
+
+    /** 变更域设置（REQ-035）：勾选域 → CR.domains → 服务端重排序（保存后工作区重读）。 */
+    function ChangeDomainsModal(props) {
+      const t = props.t;
+      const active = (props.changes || []).filter(c => c.status !== 'closed' && c.status !== 'rejected' && c.status !== 'cancelled');
+      const [crId, setCrId] = React.useState(active.length > 0 ? active[0].crId : '');
+      const [domains, setDomains] = React.useState([]);
+      const options = ['requirement', 'design', 'code', 'test', 'acceptance'];
+      const toggle = id => setDomains(prev => (prev.includes(id) ? prev.filter(d => d !== id) : prev.concat(id)));
+      return h('div', { className: 'sf-ws-modal-mask', onClick: props.onClose },
+        h('div', { className: 'sf-ws-modal', onClick: ev => ev.stopPropagation() },
+          h('div', { className: 'sf-ws-modal-head' },
+            h('span', { className: 'sf-ws-modal-title' }, t('wsChangeDomainsTitle')),
+            h('button', { className: 'sf-btn', onClick: props.onClose }, t('wsZoomClose'))),
+          active.length === 0 ? h('div', { className: 'sf-dim' }, t('wsChangeDomainsNone')) :
+            h(React.Fragment, null,
+              h('div', { className: 'sf-ws-bar' },
+                h('select', { value: crId, onChange: ev => setCrId(ev.target.value) },
+                  active.map(c => h('option', { key: c.crId, value: c.crId }, c.crId, ' · ', c.title, ' · ', c.status)))),
+              h('div', { className: 'sf-ws-actions' },
+                options.map(id => h('label', { key: id, className: 'sf-ws-check' },
+                  h('input', { type: 'checkbox', checked: domains.includes(id), onChange: () => toggle(id) }),
+                  WHITELIST_LABELS[id] || id))),
+              h('div', { className: 'sf-ws-actions' },
+                h('button', {
+                  className: 'sf-btn', disabled: props.busy || !crId,
+                  onClick: async () => { await props.onAction('set-cr-domains', { crId: crId, domains: domains }); props.onClose(); },
+                }, t('wsChangeDomainsSave'))))));
+    }
+
+    /** 需求提出者工作区主视图（设计 §3.7；预览 v0.2——演示控制项不随产品发布）。 */
+    function WorkspaceView(props) {
+      const ws = props.workspace;
+      const t = props.t;
+      const onAction = props.onAction;
+      const [zoomStage, setZoomStage] = React.useState(null);
+      const [showDomains, setShowDomains] = React.useState(false);
+      const [newName, setNewName] = React.useState('');
+      const [projMsg, setProjMsg] = React.useState(null);
+      if (!ws) return h('div', { className: 'sf-dim' }, t('wsZoomLoading'));
+      const modulesById = {};
+      for (const m of ws.modules || []) modulesById[m.id] = m;
+      const hidden = (ws.modules || []).filter(m => !m.visible);
+      const stateLabels = { ok: t('wsStateOk'), gone: t('wsStateGone'), none: t('wsStateNone'), pending: t('wsStatePending') };
+      const items = (props.state && props.state.workItems) || [];
+      const currentWi = items.length > 0 ? items[items.length - 1] : null;
+
+      // 新建项目（REQ-026/SC-017）：服务端建目录骨架+登记 → DSH 原生链路开启绑定工作区的新对话。
+      const onNewProject = async () => {
+        const name = newName.trim();
+        if (!name) return;
+        const result = await onAction('create-project', { name: name });
+        if (result && result.ok && result.project) {
+          setNewName('');
+          setProjMsg(result.project.projectId + ' → ' + result.project.rootPath);
+          try {
+            if (dshCtx && dshCtx.workspaces && typeof dshCtx.workspaces.create === 'function') {
+              const view = await dshCtx.workspaces.create({ path: result.project.rootPath });
+              const wsId = view && (view.workspaceId || view.id);
+              if (wsId && dshCtx.uiWorkspace && typeof dshCtx.uiWorkspace.startSession === 'function') {
+                dshCtx.uiWorkspace.startSession(wsId, {});
+              }
+            }
+          } catch (err) { /* 链路不可用不阻断——项目已创建并登记（服务端审计已记） */ }
+        } else {
+          setProjMsg(String((result && result.message) || 'create failed'));
+        }
+      };
+
+      // 项目选择（REQ-026）：服务端更新 lastOpenedAt+审计 → DSH 原生切换工作区。
+      const onSelectProject = async (projectId) => {
+        if (!projectId) return;
+        const result = await onAction('select-project', { projectId: projectId });
+        if (result && result.ok && result.project) {
+          setProjMsg(null);
+          try {
+            if (dshCtx && dshCtx.workspaces && typeof dshCtx.workspaces.create === 'function') {
+              const view = await dshCtx.workspaces.create({ path: result.project.rootPath });
+              const wsId = view && (view.workspaceId || view.id);
+              if (wsId && dshCtx.uiWorkspace && typeof dshCtx.uiWorkspace.openWorkspace === 'function') {
+                await dshCtx.uiWorkspace.openWorkspace(wsId);
+              }
+            }
+          } catch (err) { /* 优雅降级：服务端选择已记录，用户可手动导航 */ }
+        }
+      };
+
+      return h('div', { className: 'sf-ws' },
+        // 项目选择栏（REQ-026）
+        h('div', { className: 'sf-ws-bar' },
+          h('b', null, t('wsCurrentProject'), '：'),
+          h('select', {
+            value: '',
+            onChange: ev => { const v = ev.target.value; ev.target.value = ''; onSelectProject(v); },
+          },
+            h('option', { value: '', disabled: true }, '— ' + t('wsCurrentProject') + ' —'),
+            (ws.projects || []).map(p => h('option', { key: p.projectId, value: p.projectId }, p.name || p.projectId))),
+          h('input', {
+            value: newName, placeholder: t('wsProjectNamePlaceholder'),
+            onChange: ev => setNewName(ev.target.value),
+            onKeyDown: ev => { if (ev.key === 'Enter') onNewProject(); },
+          }),
+          h('button', { className: 'sf-btn', disabled: props.busy || !newName.trim(), onClick: onNewProject }, t('wsCreateProject')),
+          projMsg ? h('span', { className: 'sf-dim' }, projMsg) : null),
+        // 顶栏 chips（当前项目/流程位置/排序/变更域）
+        h('div', { className: 'sf-ws-chips' },
+          h('span', { className: 'sf-chip', 'data-kind': 'state' }, t('wsFlowPosition'), '：', ws.currentStage || t('wsStateNone')),
+          h('span', { className: 'sf-chip' }, t('wsSortMode'), '：', (ws.activeDomains || []).length > 0 ? t('wsSortChange') : t('wsSortNormal')),
+          (ws.activeDomains || []).length > 0
+            ? h('span', { className: 'sf-chip' }, t('wsChangeDomains'), '：', ws.activeDomains.join('、'))
+            : null,
+          h('span', { className: 'sf-dim', style: { fontSize: 11 } }, t('wsDialogueHint'))),
+        // 待决定（保留既有功能：人工节点确认——面板按钮=用户本人）
+        (props.state && (props.state.pendingHumanNodes || []).length > 0 && currentWi)
+          ? h('div', { className: 'sf-ws-card' },
+            h('h4', null, t('secDecide')),
+            props.state.pendingHumanNodes.map(node => h('div', { key: node.stageId + ':' + node.node, className: 'sf-row' },
+              h('span', null, node.stageId, ' · ', node.description),
+              h('button', {
+                className: 'sf-btn', disabled: props.busy,
+                onClick: () => onAction('record-confirmation', {
+                  workItemId: currentWi.workItemId, stageId: node.stageId, user: '需求方（面板）',
+                }),
+              }, t('confirmStage')))))
+          : null,
+        // 可以体验（保留既有功能：体验版知悉 REQ-020）
+        (props.state && (props.state.previews || []).length > 0)
+          ? h('div', { className: 'sf-ws-card' },
+            h('h4', null, t('secPreview')),
+            props.state.previews.map(pv => h('div', { key: pv.previewId, style: { marginBottom: 6 } },
+              h('div', { className: 'sf-row' }, h(Chip, null, pv.buildId), ' ', pv.state,
+                pv.userAcked ? null : h('button', {
+                  className: 'sf-btn', disabled: props.busy,
+                  onClick: () => onAction('ack-preview', { previewId: pv.previewId, user: '需求方（面板）' }),
+                }, t('ackPreview'))),
+              h('div', { className: 'sf-row sf-dim' }, t('openEntry'), '：', pv.entry),
+              h('div', { className: 'sf-row sf-dim' }, t('validUntil'), '：', pv.validUntil || t('none')))))
+          : null,
+        // 六模块卡片（ws.order 显示序；未进行步骤不渲染卡片）
+        (ws.order || []).map(id => {
+          const m = modulesById[id];
+          if (!m || !m.visible) return null;
+          return h('div', { key: m.id, className: 'sf-ws-card' },
+            h('h4', null,
+              WS_MODULE_NUM[m.id] || '', ' ', m.label, ' ',
+              h('span', { className: 'sf-ws-state', 'data-s': m.state }, stateLabels[m.state] || m.state)),
+            m.note ? h('div', { className: 'sf-ws-note' }, m.note) : null,
+            h('div', { className: 'sf-ws-actions' },
+              (m.actions || []).map(a => {
+                if (a.kind === 'view' && WS_VIEW_STAGE[a.id]) {
+                  return h('button', {
+                    key: a.id, className: 'sf-btn', disabled: !a.enabled || props.busy, title: a.note || '',
+                    onClick: () => setZoomStage({ stage: WS_VIEW_STAGE[a.id], title: a.label }),
+                  }, a.label);
+                }
+                if (a.id === 'change-new') {
+                  return h('button', {
+                    key: a.id, className: 'sf-btn', disabled: props.busy, title: a.note || '',
+                    onClick: () => setShowDomains(true),
+                  }, a.label);
+                }
+                return h('button', {
+                  key: a.id, className: 'sf-btn', disabled: !a.enabled || props.busy,
+                  title: a.note || t('wsDialogueHint'),
+                }, a.label);
+              })));
+        }),
+        // 未进行提示条（REQ-034：未进行流程不渲染卡片，仅提示条列编号名称）
+        hidden.length > 0
+          ? h('div', { className: 'sf-ws-hidden-bar' },
+            t('wsNotStarted'), '：', hidden.map(m => (WS_MODULE_NUM[m.id] || '') + ' ' + m.label).join(' · '))
+          : null,
+        // 资料调用权限矩阵（REQ-036 · Q9/Q10 已裁决版）
+        h('div', { className: 'sf-ws-card' },
+          h('h4', null, t('wsMaterialMatrix')),
+          h('div', { className: 'sf-ws-matrix' },
+            h('div', { className: 'sf-ws-matrix-row' }, h('b', null, t('wsMatrixInitialChat')), t('wsMatrixInitialChatNote')),
+            (ws.materialMatrix || []).map(row => h('div', { key: row.step, className: 'sf-ws-matrix-row' },
+              h('b', null, row.label),
+              (row.whitelist || []).map(kind => WHITELIST_LABELS[kind] || kind).join('、')))),
+          h('div', { className: 'sf-ws-note' }, t('wsMatrixDeniedNote'))),
+        // 反馈回流（保留既有功能）
+        h('div', { className: 'sf-ws-card' },
+          h('h4', null, t('secFeedback')),
+          h(FeedbackBox, { t: t, onAction: onAction, busy: props.busy })),
+        // 弹窗
+        zoomStage
+          ? h(ZoomModal, { stage: zoomStage.stage, t: t, onAction: onAction, busy: props.busy, onClose: () => setZoomStage(null) })
+          : null,
+        showDomains
+          ? h(ChangeDomainsModal, { changes: ws.changes, t: t, onAction: onAction, busy: props.busy, onClose: () => setShowDomains(false) })
+          : null);
     }
 
     function RequesterView(props) {
@@ -475,6 +890,39 @@ window.__ModuleLoader__.load({
       return set;
     }
 
+    // 高亮集合合并（追加语义，用户确认 2026-12-26）：base 优先（保留跳数），extra 只补缺失成员。
+    // 「下级全量」= hopSet ∪ descClosure：多选择该节点下级的所有节点，不取消上级与既有选择。
+    function mergeHighlight(base, extra) {
+      const merged = {};
+      for (const id of Object.keys(base)) merged[id] = base[id];
+      for (const id of Object.keys(extra)) {
+        if (!(id in merged)) merged[id] = extra[id];
+      }
+      return merged;
+    }
+
+    // 上级全量：传递上游闭包（只沿 dir==='up'；与 descClosure 对称，节点全量用）。
+    function upClosure(adjacency, root) {
+      const set = {};
+      set[root] = 0;
+      let frontier = [root];
+      while (frontier.length > 0) {
+        const next = [];
+        for (const current of frontier) {
+          for (const item of adjacency[current] || []) {
+            if (item.dir === 'up' && !(item.other in set)) { set[item.other] = 1; next.push(item.other); }
+          }
+        }
+        frontier = next;
+      }
+      return set;
+    }
+
+    // 节点全量（用户确认 2026-12-26）：该节点的全部上级+全部下级都选择/点亮（传递上下游）。
+    function nodeFullClosure(adjacency, root) {
+      return mergeHighlight(upClosure(adjacency, root), descClosure(adjacency, root));
+    }
+
     // ================= 过程总览五模块（CR-003/REQ-021~025；v0.6 定稿布局/交互） =================
 
     function OvChip(props) {
@@ -528,7 +976,8 @@ window.__ModuleLoader__.load({
       );
     }
 
-    // 模块① 阶段产物（REQ-021）：五卡全量 + 卡内条目详情预览（竖轴限高 5 卡 214px + 详情框同高框内滚动——v0.5 反馈④⑤；Esc/外点关闭——v0.3）。
+    // 模块① 阶段产物（REQ-021）：五卡全量 + 卡内条目详情预览（v0.6 定稿：打开详情时卡内条目列表隐藏、
+    // 内容区切换为竖排磁贴竖轴 + 详情框同高 214px 框内滚动；✕退出/Esc/外点关闭——v0.3/v0.6）。
     function OvArtifacts(props) {
       const t = props.t;
       const list = props.cards || [];
@@ -549,7 +998,9 @@ window.__ModuleLoader__.load({
           const items = card.items || [];
           const openCode = open[card.stageId] || null;
           const selIndex = items.findIndex(item => item.code === openCode);
-          return h('div', { className: 'sf-art-card', key: card.stageId },
+          // v0.6 定稿：同屏仅一张卡处于条目详情态（openItemDetail 先 closeAllItemDetail）。
+          const openOnly = code => setOpen(code === openCode ? {} : { [card.stageId]: code });
+          return h('div', { className: 'sf-art-card' + (openCode ? ' idetail' : ''), key: card.stageId },
             h('div', { className: 'sf-art-head' },
               h('span', { className: 'sf-art-stage' }, card.stageId),
               h('span', { className: 'sf-art-name' }, card.name),
@@ -563,7 +1014,7 @@ window.__ModuleLoader__.load({
                 items.map(item => h('div', {
                   key: item.code,
                   className: 'sf-art-row' + (openCode === item.code ? ' sel' : ''),
-                  onClick: () => setOpen(Object.assign({}, open, { [card.stageId]: openCode === item.code ? null : item.code })),
+                  onClick: () => openOnly(item.code),
                 },
                   h('span', { className: 'sf-art-code' }, item.code),
                   h('span', { className: 'sf-art-nm' }, item.name),
@@ -571,21 +1022,31 @@ window.__ModuleLoader__.load({
                 )),
               ),
             openCode && selIndex >= 0 ? h('div', { className: 'sf-art-detail' },
+              // v0.6 竖轴磁贴（code 块 + name 块纵排；active 高亮），非横排行。
               h('div', { className: 'sf-art-rail' },
-                items.map(item => h('div', {
+                items.map(item => h('button', {
                   key: item.code,
-                  className: 'sf-art-row' + (openCode === item.code ? ' sel' : ''),
-                  onClick: () => setOpen(Object.assign({}, open, { [card.stageId]: item.code })),
+                  type: 'button',
+                  className: 'sf-art-tile' + (openCode === item.code ? ' active' : ''),
+                  onClick: () => openOnly(item.code),
                 },
-                  h('span', { className: 'sf-art-code' }, item.code),
-                  h('span', { className: 'sf-art-nm' }, item.name),
+                  h('span', { className: 'c' }, item.code),
+                  h('span', { className: 'n' }, item.name),
                 )),
               ),
               h('div', { className: 'sf-art-body' },
-                h('h4', null, items[selIndex].code + ' ' + items[selIndex].name),
-                h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, '内容'), h('span', { className: 'sf-ev' }, items[selIndex].text)),
-                h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, t('ovDetailSource')), h('span', { className: 'sf-ev sf-sha' }, items[selIndex].src)),
-                h('div', { className: 'sf-art-src' }, t('ovCloseHint')),
+                h('div', { className: 'sf-art-idhead' },
+                  h('span', { className: 't' },
+                    h('b', null, items[selIndex].code), items[selIndex].name,
+                    items[selIndex].group ? h('span', { className: 'grp' }, ' · ' + items[selIndex].group) : null,
+                  ),
+                  h('button', {
+                    type: 'button', className: 'sf-art-close',
+                    onClick: () => setOpen({}),
+                  }, t('ovCloseDetail')),
+                ),
+                h('div', { className: 'sf-art-idtext' }, items[selIndex].text),
+                h('div', { className: 'sf-art-issrc' }, t('ovSrcPrefix') + '：', ' ', h('code', null, items[selIndex].src)),
               ),
             ) : null,
             card.note && items.length > 0 ? h('div', { className: 'sf-art-note' }, card.note) : null,
@@ -595,8 +1056,15 @@ window.__ModuleLoader__.load({
       );
     }
 
+    // 模式提示文案映射（下级全量/节点全量 on/off）。
+    const MODE_NOTICE_KEY = { descOn: 'ovDescModeOn', descOff: 'ovDescModeOff', chainOn: 'ovChainModeOn', chainOff: 'ovChainModeOff' };
+
     // 模块② 追溯图（REQ-022）：手写 SVG 零依赖渲染；详情卡置于图上方（v0.4 反馈③）；
-    // 点击节点→一跳高亮（级联复选框=同向 2 跳；下级全量=传递下游闭包——v0.6 反馈⑤）；基线纳入边淡线、选中点亮。
+    // 点击节点→一跳高亮（级联复选框=同向 2 跳）；下级全量=高亮模式开关（传递下游闭包——v0.6 反馈⑤）：
+    // 切换模式不清除节点选择（缺陷修复：原实现 setSelected(null) 导致闭包永不点亮），模式跨节点点击保持；
+    // 追加语义（用户确认 2026-12-26）：闭包与一跳/级联集合并集，不取消上级选择；
+    // 节点全量（用户确认 2026-12-26）：该节点全部上级+全部下级都选择（传递上下游），与下级全量互斥；
+    // 基线纳入边淡线、选中点亮。
     function OvTrace(props) {
       const t = props.t;
       const trace = props.trace || {};
@@ -605,6 +1073,9 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = React.useState(null);
       const [cascade, setCascade] = React.useState(false);
       const [descMode, setDescMode] = React.useState(false);
+      const [chainMode, setChainMode] = React.useState(false);
+      // 无选择时点下级全量/节点全量的模式提示（on/off）；选择变化或复位时清除。
+      const [modeNotice, setModeNotice] = React.useState(null);
       const nodeById = React.useMemo(() => {
         const map = {};
         for (const node of nodes) map[node.id] = node;
@@ -613,8 +1084,17 @@ window.__ModuleLoader__.load({
       const adjacency = React.useMemo(() => buildAdjacency(nodes.map(node => node.id), edges), [nodes, edges]);
       const highlight = React.useMemo(() => {
         if (!selected) return null;
-        return descMode ? descClosure(adjacency, selected) : hopSet(adjacency, selected, cascade);
-      }, [selected, adjacency, cascade, descMode]);
+        if (chainMode) {
+          // 节点全量（用户确认 2026-12-26）：该节点全部上级+全部下级都选择（传递上下游）。
+          return nodeFullClosure(adjacency, selected);
+        }
+        if (descMode) {
+          // 下级全量（用户确认 2026-12-26）：追加传递下游闭包，与一跳/级联集合并集，
+          // 保留上级选择（不取消上级点亮）。
+          return mergeHighlight(hopSet(adjacency, selected, cascade), descClosure(adjacency, selected));
+        }
+        return hopSet(adjacency, selected, cascade);
+      }, [selected, adjacency, cascade, descMode, chainMode]);
       const edgeState = React.useMemo(() => {
         const hl = new Set();
         const dim = new Set();
@@ -634,6 +1114,9 @@ window.__ModuleLoader__.load({
 
       const selNode = selected ? nodeById[selected] : null;
       const relItems = selected ? (adjacency[selected] || []) : [];
+      const descLit = descMode && selected ? Math.max(0, Object.keys(descClosure(adjacency, selected)).length - 1) : 0;
+      const chainUp = chainMode && selected ? Math.max(0, Object.keys(upClosure(adjacency, selected)).length - 1) : 0;
+      const chainDown = chainMode && selected ? Math.max(0, Object.keys(descClosure(adjacency, selected)).length - 1) : 0;
 
       return h('div', null,
         h('div', { className: 'sf-trace-detail' },
@@ -644,6 +1127,9 @@ window.__ModuleLoader__.load({
             ),
             h('div', { className: 'sf-td-desc' }, selNode.desc || ''),
             h('div', { className: 'sf-td-src' }, t('ovSrcPrefix') + ': ' + (selNode.src || '—')),
+            descMode ? h('div', { className: 'sf-td-src', style: { marginTop: 4, opacity: 0.8 } }, t('ovDescLit').replace('{n}', String(descLit)))
+              : chainMode ? h('div', { className: 'sf-td-src', style: { marginTop: 4, opacity: 0.8 } }, t('ovChainLit').replace('{u}', String(chainUp)).replace('{d}', String(chainDown)))
+              : null,
             relItems.length > 0 ? h('div', { className: 'sf-rel-chips' },
               relItems.map((item, index) => h('button', {
                 key: index,
@@ -654,7 +1140,8 @@ window.__ModuleLoader__.load({
               ))
             ) : null,
           ) : h('div', { className: 'sf-td-desc' },
-            '共 ', (trace.counts || {}).nodes, ' ', t('ovNodesSuffix'), '、', (trace.counts || {}).edges, ' ', t('ovEdgesSuffix'), '。', t('ovTraceHint'),
+            modeNotice ? t(MODE_NOTICE_KEY[modeNotice])
+              : ['共 ', (trace.counts || {}).nodes, ' ', t('ovNodesSuffix'), '、', (trace.counts || {}).edges, ' ', t('ovEdgesSuffix'), '。', t('ovTraceHint')],
           ),
         ),
         h('div', { className: 'sf-trace-canvas' },
@@ -665,9 +1152,25 @@ window.__ModuleLoader__.load({
             ),
             h('button', {
               className: 'sf-btn' + (descMode ? ' active' : ''),
-              onClick: () => { setDescMode(!descMode); setSelected(null); },
-            }, t('ovDescBtn')),
-            h('button', { className: 'sf-btn', onClick: () => { setSelected(null); setDescMode(false); } }, t('ovReset')),
+              // 与节点全量互斥；模式开关保留选中节点——点亮其传递下游闭包；无选择时仅提示模式状态。
+              onClick: () => {
+                const next = !descMode;
+                setDescMode(next);
+                if (next) setChainMode(false);
+                setModeNotice(next ? 'descOn' : 'descOff');
+              },
+            }, descMode ? t('ovDescOn') : t('ovDescBtn')),
+            h('button', {
+              className: 'sf-btn' + (chainMode ? ' active' : ''),
+              // 节点全量（用户确认 2026-12-26）：该节点全部上级+全部下级都选择；与下级全量互斥。
+              onClick: () => {
+                const next = !chainMode;
+                setChainMode(next);
+                if (next) setDescMode(false);
+                setModeNotice(next ? 'chainOn' : 'chainOff');
+              },
+            }, chainMode ? t('ovChainOn') : t('ovChainBtn')),
+            h('button', { className: 'sf-btn', onClick: () => { setSelected(null); setDescMode(false); setChainMode(false); setModeNotice(null); } }, t('ovReset')),
           ),
           h('div', { className: 'sf-legend' },
             Object.entries(trace.nodeTypes || {}).map(entry =>
@@ -698,7 +1201,8 @@ window.__ModuleLoader__.load({
               return h('g', {
                 key: node.id,
                 className: cls.join(' '),
-                onClick: () => { setSelected(selected === node.id ? null : node.id); setDescMode(false); },
+                // 模式跨节点点击保持（chainMode 优先于 descMode 与级联复选框）；仅清除模式提示。
+                onClick: () => { setSelected(selected === node.id ? null : node.id); setModeNotice(null); },
               },
                 h('circle', {
                   className: 'core', cx: node.x, cy: node.y, r: node.r,
@@ -847,6 +1351,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [overview, setOverview] = React.useState(null);
       const [overviewError, setOverviewError] = React.useState(null);
+      const [workspace, setWorkspace] = React.useState(null);
+      const [workspaceError, setWorkspaceError] = React.useState(null);
       React.useEffect(() => {
         let stopped = false;
         const load = async () => {
@@ -861,6 +1367,22 @@ window.__ModuleLoader__.load({
         const timer = setInterval(load, 5000);
         return () => { stopped = true; clearInterval(timer); };
       }, []);
+      // 需求提出者工作区数据（CR-004）：仅在需求者视图激活时轮询 /sf/workspace（Host 只读聚合）。
+      React.useEffect(() => {
+        if (view !== 'requester') return undefined;
+        let stopped = false;
+        const loadWorkspace = async () => {
+          try {
+            const next = await fetchWorkspace();
+            if (!stopped) { setWorkspace(next); setWorkspaceError(null); }
+          } catch (err) {
+            if (!stopped) setWorkspaceError(String(err && err.message ? err.message : err));
+          }
+        };
+        loadWorkspace();
+        const timer = setInterval(loadWorkspace, 5000);
+        return () => { stopped = true; clearInterval(timer); };
+      }, [view]);
       // 过程总览数据（CR-003）：仅在工程视图激活时轮询 /sf/overview（Host 只读聚合）。
       React.useEffect(() => {
         if (view !== 'engineering') return undefined;
@@ -911,13 +1433,17 @@ window.__ModuleLoader__.load({
         state === null ? h('div', { className: 'sf-dim' }, t('loading')) :
           state.initialized === false ? h('div', { className: 'sf-dim' }, t('notInitialized')) :
             view === 'requester'
-              ? h(RequesterView, { state: state, t: t, onAction: onAction, busy: busy })
+              ? h(React.Fragment, null,
+                workspaceError ? h('div', { className: 'sf-err' }, t('wsWorkspaceError'),
+                  workspaceError === 'NO_ROUTE' ? t('wsNoWorkspace') : workspaceError) : null,
+                h(WorkspaceView, { workspace: workspace, state: state, t: t, onAction: onAction, busy: busy }))
               : h(ProcessOverview, { overview: overview, error: overviewError, t: t }));
     }
 
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        dshCtx = ctx; // 新建项目/项目选择的 DSH 原生链路（workspaces/uiWorkspace）——设计 §3.7。
         ctx.effect(() => ctx.locale.register(NS, DICT), 'sf: dictionaries');
         ctx.effect(() => {
           const t = ctx.locale.bind(NS);

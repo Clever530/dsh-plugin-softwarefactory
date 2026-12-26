@@ -15,8 +15,8 @@ import type { StageServices } from './core/stage-executor.js';
 import { FileStorageAdapter } from './storage/file-storage.js';
 import { NodeGitService } from './storage/git-service.js';
 import {
-  ArtifactService, CmService, ChangeService, NodeBuildRunner, NodeCommandRunner, NodeEnvironmentProber,
-  PreviewRuntime, ReviewService, TraceService, computeScenarioVerdict,
+  ArtifactService, CmService, ChangeService, MaterialPolicy, NodeBuildRunner, NodeCommandRunner, NodeEnvironmentProber,
+  PreviewRuntime, ProjectRegistry, ReviewService, TraceService, computeScenarioVerdict,
 } from './domain/index.js';
 import {
   createWaterfall5Executors, waterfall5ExecutorIds, DialogueKit, extractReqIds,
@@ -62,6 +62,10 @@ export interface SfRuntime {
   traces: TraceService;
   cm: CmService;
   previews: PreviewRuntime;
+  /** CR-004/REQ-026：项目登记与工作区管理。 */
+  projects: ProjectRegistry;
+  /** CR-004/REQ-036：资料调用权限矩阵。 */
+  materials: MaterialPolicy;
   git: NodeGitService | null;
   buildRunner: NodeBuildRunner | null;
   prober: EnvironmentProber;
@@ -301,6 +305,12 @@ export async function createSfRuntime(options: SfRuntimeOptions): Promise<SfRunt
     onContinueModify: (workItemId, reason, dialogRef) => engine.continueModify(workItemId, reason, { dialogRef }),
   });
 
+  // CR-004：项目登记 + 资料权限（设计 §3.4/§3.7）。
+  const projects = new ProjectRegistry(storage, eventBus, {
+    projectRoot: options.projectRoot, actor: options.actor, role: options.role, now,
+  });
+  const materials = new MaterialPolicy(storage, eventBus, { actor: options.actor, role: options.role, now });
+
   await engine.resume();
   await storage.rebuildIndex().catch(() => undefined);
 
@@ -315,6 +325,8 @@ export async function createSfRuntime(options: SfRuntimeOptions): Promise<SfRunt
     traces,
     cm,
     previews,
+    projects,
+    materials,
     git,
     buildRunner,
     prober,

@@ -105,18 +105,41 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
   // ---------- sf_project ----------
   tools.push({
     name: 'sf_project',
-    description: 'SF 项目：初始化（sf.json）、状态总览、工程数据可迁移导出（默认排除私聊/凭据/敏感日志）。',
+    description: 'SF 项目：初始化（sf.json）、状态总览、工程数据可迁移导出（默认排除私聊/凭据/敏感日志）、项目登记（CR-004/REQ-026：列表/新建/选择——新建=工作区根下建目录+初始化+登记，选择=更新 lastOpenedAt；工作区/会话切换由 Client DSH 原生链路完成）。',
     parameters: schema({
-      action: { type: 'string', enum: ['init', 'status', 'export'], description: 'init=初始化项目元信息；status=项目与工作项总览；export=可迁移导出' },
-      name: { type: 'string', description: 'init：项目名称' },
+      action: { type: 'string', enum: ['init', 'status', 'export', 'list-projects', 'create-project', 'select-project'], description: 'init=初始化项目元信息；status=项目与工作项总览；export=可迁移导出；list-projects=项目登记列表；create-project=新建项目（工作区根下）；select-project=项目选择' },
+      name: { type: 'string', description: 'init：项目名称；create-project：新项目名' },
       processModel: { type: 'string', description: 'init：过程模型 id（默认 waterfall-5）' },
       mode: { type: 'string', enum: ['exploration', 'standard', 'rigorous'], description: 'init：生产模式' },
       targetDir: { type: 'string', description: 'export：导出目录（缺省=临时目录 sf-export-<ts>）' },
+      projectId: { type: 'string', description: 'select-project：项目 id' },
       dialogRef: { type: 'string', description: '对话来源引用（审计）' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
     execute: (args) => guard(runtimePromise, async (runtime) => {
-      const input = args as { action: string; name?: string; processModel?: string; mode?: string; targetDir?: string; dialogRef?: string };
+      const input = args as { action: string; name?: string; processModel?: string; mode?: string; targetDir?: string; projectId?: string; dialogRef?: string };
+      if (input.action === 'list-projects') {
+        const projects = await runtime.projects.list();
+        return { ok: true, projects };
+      }
+      if (input.action === 'create-project') {
+        if (!input.name) return { ok: false, error: 'validation', message: 'create-project 需要 name' };
+        try {
+          const project = await runtime.projects.create({ name: input.name, dialogRef: input.dialogRef });
+          return { ok: true, project, next: 'Client 经 DSH 原生链路 workspaces.create({path})+startSession 开启绑定工作区的新对话（目录骨架已建）' };
+        } catch (err) {
+          return { ok: false, error: 'validation', message: String(err instanceof Error ? err.message : err) };
+        }
+      }
+      if (input.action === 'select-project') {
+        if (!input.projectId) return { ok: false, error: 'validation', message: 'select-project 需要 projectId' };
+        try {
+          const project = await runtime.projects.select(input.projectId, input.dialogRef);
+          return { ok: true, project, next: 'Client 经 DSH 原生链路切换工作区与会话' };
+        } catch (err) {
+          return { ok: false, error: 'validation', message: String(err instanceof Error ? err.message : err) };
+        }
+      }
       if (input.action === 'init') {
         const existing = await runtime.storage.readJson<Record<string, unknown>>('sf.json');
         if (existing) {
@@ -481,9 +504,9 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
 
   tools.push({
     name: 'sf_change',
-    description: '变更 CR：创建/状态推进/影响分析/审批（按风险分级 §7.5）/执行（下游标待复查 §7.6）/验证关闭。',
+    description: '变更 CR：创建/状态推进/影响分析/审批（按风险分级 §7.5）/执行（下游标待复查 §7.6）/验证关闭/变更域设置（CR-004/REQ-035）。',
     parameters: schema({
-      action: { type: 'string', enum: ['create', 'transition', 'analyze', 'approve', 'execute', 'verify', 'get', 'list'] },
+      action: { type: 'string', enum: ['create', 'transition', 'analyze', 'approve', 'execute', 'verify', 'get', 'list', 'set-domains'] },
       crId: { type: 'string' },
       title: { type: 'string' },
       description: { type: 'string' },
@@ -491,6 +514,8 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       targets: { type: 'array', items: { type: 'string' } },
       reason: { type: 'string' },
       riskLevel: { type: 'string', enum: ['L0', 'L1', 'L2', 'L3', 'L4'] },
+      domains: { type: 'array', items: { type: 'string' }, description: 'create/set-domains：变更域（requirement/design/code/test/acceptance——REQ-035 排序依据）' },
+      domainsNote: { type: 'string', description: 'create：变更域说明' },
       to: { type: 'string', description: 'transition：目标状态（§7.2）' },
       impact: { type: 'object', description: 'analyze：影响分析数据' },
       approver: { type: 'string' },
@@ -517,8 +542,21 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
           reason: input.reason as string,
           riskLevel: input.riskLevel as 'L0' | 'L1' | 'L2' | 'L3' | 'L4',
           dialogRef: input.dialogRef as string | undefined,
+          ...(Array.isArray(input.domains) ? { domains: (input.domains as unknown[]).map(String) } : {}),
+          ...(typeof input.domainsNote === 'string' ? { domainsNote: input.domainsNote } : {}),
         });
         return { ok: true, cr };
+      }
+      if (input.action === 'set-domains') {
+        if (!input.crId || !Array.isArray(input.domains)) {
+          return { ok: false, error: 'validation', message: 'set-domains 需要 crId/domains' };
+        }
+        try {
+          const cr = await runtime.changes.setDomains(input.crId, (input.domains as unknown[]).map(String), input.dialogRef as string | undefined);
+          return { ok: true, cr };
+        } catch (err) {
+          return { ok: false, error: 'validation', message: String(err instanceof Error ? err.message : err) };
+        }
       }
       if (input.action === 'transition') {
         if (!input.crId || !input.to) return { ok: false, error: 'validation', message: 'transition 需要 crId/to' };

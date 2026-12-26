@@ -4,6 +4,7 @@
  * 缺环境如实「未验证」+缺口；冻结场景不得擅改（REQ-012）；旧证据待复查不得沿用。
  */
 import type { AgentTask, Evidence, FiveStateVerdict, JsonValue, Run } from '../core/types.js';
+import { materialTaskInputs } from '../core/material-matrix.js';
 import type { ExitCheckResult, InputPackage, PostProcessResult, SfStageContext, StageExecutor } from '../core/stage-executor.js';
 
 interface VerdictDraft {
@@ -68,7 +69,8 @@ export class S04TestExecutor implements StageExecutor {
         'REQ-012：不得自行放宽验收条件；场景冻结版本不可改',
         'REQ-018：缺环境如实标记未验证+缺口清单，不静默跳过',
       ],
-      inputs: inputs.data,
+      // CR-004/REQ-036：按步骤注入资料白名单（设计 §3.7；适配层据此过滤会话上下文与产物引用）。
+      inputs: { ...inputs.data, materials: materialTaskInputs(ctx.stageId) ?? null },
       budgetRemaining: ctx.budget.remaining(),
     };
   }

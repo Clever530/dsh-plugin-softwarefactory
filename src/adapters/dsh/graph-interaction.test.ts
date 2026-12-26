@@ -1,13 +1,15 @@
 /**
  * 追溯图交互纯逻辑测试（CR-003/REQ-022/RC-020；WP3「图布局、点击关联」）。
  * 语义定稿来源：docs/过程总览-UI预览-v0.6.html（用户确认稿）——
- * 一跳高亮/同向级联（交叉关联不点亮）/下级全量（传递下游闭包）/边高亮/列布局确定性。
+ * 一跳高亮/同向级联（交叉关联不点亮）/下级全量（传递下游闭包 ∪ 一跳/级联集，
+ * 2026-12-26 追加修订：不取消上级选择）/边高亮/列布局确定性。
  * 期望集由测试夹具派生（小型确定性图），不硬编码真实工程数量。
  */
 import { describe, expect, it } from 'vitest';
 import {
-  buildAdjacency, descClosure, edgeHighlight, graphViewBox, hopSet,
+  buildAdjacency, descClosure, edgeHighlight, graphViewBox, hopSet, mergeHighlight,
   layoutGraphNodes, DEFAULT_GRAPH_COLUMNS,
+  nodeFullClosure, upClosure,
 } from './graph-interaction.js';
 
 // 夹具图：治理层 w1/b1；需求层 r1/r2；场景层 s1；设计层 d1；代码层 c1；回归层 t1/e1。
@@ -105,6 +107,42 @@ describe('descClosure（下级全量 · 传递下游闭包）', () => {
     const set = descClosure(adjacency, 'a');
     expect(set['a']).toBe(0);
     expect(set['b']).toBe(1);
+  });
+});
+
+describe('mergeHighlight（下级全量追加语义 · 用户确认 2026-12-26）', () => {
+  it('hopSet ∪ descClosure：保留上级、追加传递下游', () => {
+    const adjacency = buildAdjacency(NODE_IDS, EDGES);
+    // 选中 r1：一跳 {r1,b1,s1}（b1 为上级）；闭包 {r1,s1,t1}（t1 为传递下游）。
+    const merged = mergeHighlight(hopSet(adjacency, 'r1', false), descClosure(adjacency, 'r1'));
+    expect(Object.keys(merged).sort()).toEqual(['b1', 'r1', 's1', 't1']);
+    expect(merged['r1']).toBe(0);
+    expect(merged['b1']).toBe(1); // 上级选择保留（base 跳数优先）
+    expect(merged['t1']).toBe(1); // 传递下游追加
+  });
+
+  it('mergeHighlight：base 值优先、extra 只补缺失成员', () => {
+    const merged = mergeHighlight({ a: 0, b: 1 }, { a: 9, b: 2, c: 3 });
+    expect(merged).toEqual({ a: 0, b: 1, c: 3 });
+  });
+});
+
+describe('nodeFullClosure（节点全量 · 用户确认 2026-12-26）', () => {
+  it('全部上级+全部下级都选择（传递上下游）', () => {
+    const adjacency = buildAdjacency(NODE_IDS, EDGES);
+    // 链 w1→b1→r1→s1→t1，另有 r2→s1 交叉验收边、e1→w1 证据边（w1 的上游）。
+    expect(Object.keys(nodeFullClosure(adjacency, 'r1')).sort()).toEqual(['b1', 'e1', 'r1', 's1', 't1', 'w1']);
+    expect(Object.keys(nodeFullClosure(adjacency, 's1')).sort()).toEqual(['b1', 'e1', 'r1', 'r2', 's1', 't1', 'w1']);
+  });
+
+  it('upClosure 传递上游且环安全', () => {
+    const adjacency = buildAdjacency(NODE_IDS, EDGES);
+    expect(Object.keys(upClosure(adjacency, 's1')).sort()).toEqual(['b1', 'e1', 'r1', 'r2', 's1', 'w1']);
+    const cyclic = buildAdjacency(['a', 'b'], [
+      { from: 'a', to: 'b', rel: 'x' },
+      { from: 'b', to: 'a', rel: 'y' },
+    ]);
+    expect(Object.keys(upClosure(cyclic, 'a')).sort()).toEqual(['a', 'b']);
   });
 });
 

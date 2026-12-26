@@ -94,6 +94,29 @@ describe('版本号规则（§8.3/RC-014）', () => {
     expect(version.version).toBe('v0.1');
     expect(await artifacts.readVersion('card', 'v0.1')).toBe('# 需求卡 v0.1');
   });
+
+  it('minor 修订基线=最新确认版本（多确认版本取首缺陷修复，CR-005 执行实测）', async () => {
+    const root = makeRoot();
+    const { artifacts, storage } = makeServices(root);
+    // 模拟多确认版本注册表（v1.0/v1.2 CR 固化实际形态）。
+    await storage.writeJson('process/artifacts/card.json', {
+      artifactId: 'card', stageId: 'S01', workItemId: 'WI-001',
+      versions: [
+        { version: 'v1.0', kind: 'confirmed', path: 'artifacts/S01/card-v1.0.json', frozen: true, createdAt: '', createdBy: '' },
+        { version: 'v1.2', kind: 'confirmed', path: 'artifacts/S01/card-v1.2.json', frozen: true, createdAt: '', createdBy: '' },
+      ],
+    });
+    const minor = await artifacts.createVersion({ artifactId: 'card', stageId: 'S01', workItemId: 'WI-001', content: 'x', kind: 'minor', author: 'agent' });
+    expect(minor.version).toBe('v1.3');
+  });
+
+  it('版本号冲突拒绝（§8.3 禁覆盖）', async () => {
+    const root = makeRoot();
+    const { artifacts, storage } = makeServices(root);
+    await artifacts.createVersion({ artifactId: 'card', stageId: 'S01', workItemId: 'WI-001', content: 'a', kind: 'confirm', author: 'user' });
+    await storage.writeText('artifacts/S01/card-v1.1.json', '{}');
+    await expect(artifacts.createVersion({ artifactId: 'card', stageId: 'S01', workItemId: 'WI-001', content: 'b', kind: 'minor', author: 'agent' })).rejects.toThrow(ValidationError);
+  });
 });
 
 describe('配置项版本只增不改（§8.1/§8.3）', () => {

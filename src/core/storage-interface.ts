@@ -67,6 +67,10 @@ export const AUDIT_ACTIONS = {
   humanTakeover: 'stage.human-mode',
   stageSkipped: 'stage.skipped',
   projectInit: 'project.init',
+  projectCreate: 'project.create',
+  projectSelect: 'project.select',
+  materialDenied: 'material.denied',
+  materialExpansion: 'material.expansion',
 } as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[keyof typeof AUDIT_ACTIONS];

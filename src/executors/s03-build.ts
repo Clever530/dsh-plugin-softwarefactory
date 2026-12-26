@@ -4,6 +4,7 @@
  * 开发环内为候选版本，不冻结基线（基线在工作项验收合并后冻结，§8.4）。
  */
 import type { AgentTask, JsonValue } from '../core/types.js';
+import { materialTaskInputs } from '../core/material-matrix.js';
 import type { ExitCheckResult, InputPackage, PostProcessResult, SfStageContext, StageExecutor } from '../core/stage-executor.js';
 import type { HandoverPackage } from '../core/types.js';
 
@@ -71,7 +72,8 @@ export class S03BuildExecutor implements StageExecutor {
         'REQ-013：禁止假证据；构建/自测结论须绑定真实 Run',
         '红线即停升级（REQ-017）；超预算暂停并给出选项（§5.5）',
       ],
-      inputs: inputs.data,
+      // CR-004/REQ-036：按步骤注入资料白名单（设计 §3.7；适配层据此过滤会话上下文与产物引用）。
+      inputs: { ...inputs.data, materials: materialTaskInputs(ctx.stageId) ?? null },
       handover,
       budgetRemaining: ctx.budget.remaining(),
     };

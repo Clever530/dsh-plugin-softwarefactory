@@ -18,8 +18,6 @@ export interface ChangeServiceOptions {
   isVersionConfirmed?: (artifactId: string, version: string) => Promise<boolean>;
 }
 
-let crSeq = 0;
-
 export class ChangeService {
   private readonly storage: StorageAdapter;
   private readonly eventBus: EventBus;
@@ -43,6 +41,20 @@ export class ChangeService {
     return `process/changes/${crId}.json`;
   }
 
+  /**
+   * 下一 CR 编号（从既有记录派生——缺陷修复 2026-12-26：原模块级计数器 crSeq 从 0 起，
+   * 与既有 CR-001~005（手工富记录）冲突。进程内计数器不持久，重启即归零——派生自存储才可靠）。
+   */
+  async nextCrId(): Promise<string> {
+    const existing = await this.list();
+    let max = 0;
+    for (const cr of existing) {
+      const match = /^CR-(\d+)$/.exec(cr.crId);
+      if (match?.[1]) max = Math.max(max, Number.parseInt(match[1], 10));
+    }
+    return `CR-${String(max + 1).padStart(3, '0')}`;
+  }
+
   async create(spec: {
     crId?: string;
     title: string;
@@ -56,8 +68,11 @@ export class ChangeService {
     attachments?: string[];
     workItemId?: string;
     dialogRef?: string;
+    /** 变更域（CR-004/设计 §4：变更域排序依据，REQ-035）。 */
+    domains?: string[];
+    domainsNote?: string;
   }): Promise<ChangeRequest> {
-    const crId = spec.crId ?? `CR-${String(++crSeq).padStart(3, '0')}`;
+    const crId = spec.crId ?? await this.nextCrId();
     const existing = await this.storage.readJson<ChangeRequest>(this.crPath(crId));
     if (existing) throw new ValidationError([`CR already exists: ${crId}`]);
     const cr: ChangeRequest = {
@@ -73,6 +88,8 @@ export class ChangeService {
       proposerImpact: spec.proposerImpact,
       attachments: spec.attachments,
       status: 'draft',
+      ...(spec.domains !== undefined ? { domains: spec.domains } : {}),
+      ...(spec.domainsNote !== undefined ? { domainsNote: spec.domainsNote } : {}),
     };
     await this.storage.writeJson(this.crPath(crId), cr);
     await this.audit(AUDIT_ACTIONS.changeRequest, crId, undefined, 'status=draft', `risk=${cr.riskLevel} requester=${cr.requester}`, spec.dialogRef);
@@ -84,6 +101,27 @@ export class ChangeService {
   async get(crId: string): Promise<ChangeRequest | null> {
     const loaded = await this.storage.readJson<ChangeRequest>(this.crPath(crId));
     return loaded?.data ?? null;
+  }
+
+  /**
+   * 设置变更域（CR-004/设计 §4，REQ-035：需求提出者工作区变更域排序依据）。
+   * 域集合：requirement/design/code/test/acceptance；越域值拒绝。
+   */
+  async setDomains(crId: string, domains: string[], dialogRef?: string): Promise<ChangeRequest> {
+    const loaded = await this.storage.readJson<ChangeRequest>(this.crPath(crId));
+    if (!loaded) throw new NotFoundError('change request', crId);
+    const knownDomains = ['requirement', 'design', 'code', 'test', 'acceptance'];
+    const invalid = domains.filter(domain => !knownDomains.includes(domain));
+    if (invalid.length > 0) {
+      throw new ValidationError([`${crId}: unknown domains ${invalid.join(',')} (known: ${knownDomains.join(',')})`]);
+    }
+    const cr = loaded.data;
+    const before = cr.domains?.join(',') ?? '—';
+    cr.domains = domains;
+    await this.storage.writeJson(this.crPath(crId), cr, loaded.revision);
+    await this.audit(AUDIT_ACTIONS.changeRequest, crId, `domains=${before}`, `domains=${domains.join(',') || '—'}`, '设置变更域（REQ-035 排序依据）', dialogRef);
+    this.eventBus.emit('change.updated', { crId, domains }, this.now());
+    return cr;
   }
 
   async list(): Promise<ChangeRequest[]> {

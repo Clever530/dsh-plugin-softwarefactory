@@ -1,6 +1,6 @@
 {
   "checklistId": "waterfall-5-regression",
-  "source": "设计说明 WI-001 v1.1 §5（冻结；CR-003 后同步 RC-019~022）",
+  "source": "设计说明 WI-001 v1.3 §5（v1.2 冻结；CR-004 后同步 RC-023~032，CR-005 后同步 RC-033）",
   "items": [
     { "rcId": "RC-001", "corresponds": ["SC-001", "REQ-001"], "item": "一句话需求→要素抽取→需求卡/场景生成→确认门禁→进入 S02", "verify": "sf_workitem/sf_stage 调用 + 面板确认 + audit.log" },
     { "rcId": "RC-002", "corresponds": ["SC-002", "REQ-011"], "item": "worktree 隔离：工作项分支修改不触主分支与未提交内容", "verify": "前后 git status / worktree 列表对比（前提 E1）" },
@@ -23,6 +23,17 @@
     { "rcId": "RC-019", "corresponds": ["REQ-021", "SC-012", "CR-003"], "item": "过程总览阶段产物模块：五阶段简述+具体内容与工程文件一致；未生成阶段显示「未生成」；来源文件标注可溯源", "verify": "面板显示检查 + 文件内容抽查比对 + audit.log" },
     { "rcId": "RC-020", "corresponds": ["REQ-022", "SC-013", "CR-003"], "item": "追溯图：点击节点高亮上下游关联并可级联展开；图数据与 TraceService 双向查询一致；零依赖渲染（无新增 npm 包）", "verify": "面板交互测试 + TraceService 查询比对 + 依赖扫描（G-RC009）" },
     { "rcId": "RC-021", "corresponds": ["REQ-023", "SC-014", "CR-003"], "item": "基线模块：基线清单/纳入产物版本/确认依据/tag 锚定状态/与当前版本差异与基线文件一致；只读", "verify": "基线文件比对 + 面板检查" },
-    { "rcId": "RC-022", "corresponds": ["REQ-024", "REQ-025", "SC-015", "SC-016", "CR-003"], "item": "当前阶段与待办：状态机位置/门禁状态与 workitem 文件一致且迁移后更新；待办聚合完整（待决定/CR/待复查/缺口/反馈）且点击可定位", "verify": "文件比对 + 阶段迁移复查 + 面板检查" }
+    { "rcId": "RC-022", "corresponds": ["REQ-024", "REQ-025", "SC-015", "SC-016", "CR-003"], "item": "当前阶段与待办：状态机位置/门禁状态与 workitem 文件一致且迁移后更新；待办聚合完整（待决定/CR/待复查/缺口/反馈）且点击可定位", "verify": "文件比对 + 阶段迁移复查 + 面板检查" },
+    { "rcId": "RC-023", "corresponds": ["REQ-026", "REQ-027", "SC-017", "CR-004"], "item": "项目新建与选择：新项目创建工作区+初始化+登记并自动开启新对话；项目选择切换工作区与会话；双视图（左对话/右需求提出者 UI）布局正确", "verify": "UI 操作 + 工作区目录/会话检查 + audit.log" },
+    { "rcId": "RC-024", "corresponds": ["REQ-028", "SC-018", "CR-004"], "item": "需求模块生命周期：生成入口使用一次后消失；查看可全部缩放（参考工程页面）；修改在设计生成开始前可用、开始后消失", "verify": "UI 状态逐步断言 + audit.log" },
+    { "rcId": "RC-025", "corresponds": ["REQ-029", "REQ-036", "SC-019", "CR-004"], "item": "设计模块生命周期与资料：修改在代码生成开始前可用、开始后消失；设计生成资料白名单={需求，初始聊天}", "verify": "UI 状态断言 + 生成任务资料清单核对" },
+    { "rcId": "RC-026", "corresponds": ["REQ-030", "SC-020", "CR-004"], "item": "代码生成与修改：结果可查看；修改无失效条件；代码生成资料白名单={设计}", "verify": "UI 状态断言 + 资料清单核对" },
+    { "rcId": "RC-027", "corresponds": ["REQ-031", "REQ-036", "SC-021", "CR-004"], "item": "测试模块：用例由需求+设计生成（默认不读代码）；修改窗口=代码生成后至验收前；执行窗口=用例生成后；结果与 Run/Evidence 一致；放大到代码须用户明确确认记录", "verify": "UI 状态断言 + Run/Evidence 核对 + audit.log" },
+    { "rcId": "RC-028", "corresponds": ["REQ-032", "SC-022", "CR-004"], "item": "验收确认模块与 S05 流程及四动作独立（REQ-014）一致", "verify": "UI 操作 + Preview/audit.log 核对" },
+    { "rcId": "RC-029", "corresponds": ["REQ-033", "SC-023", "CR-004"], "item": "变更模块：工作区新建对话实现变更；CR 记录（含 domains）可追溯", "verify": "新对话 + CR 记录 + audit.log" },
+    { "rcId": "RC-030", "corresponds": ["REQ-034", "SC-024", "CR-004"], "item": "步骤置顶显示顺序：当前步骤置顶；未进行步骤隐藏；变更模块恒显；示例 3)-1)-2)-6)", "verify": "各步骤 UI 状态 + 阶段状态核对" },
+    { "rcId": "RC-031", "corresponds": ["REQ-035", "SC-025", "CR-004"], "item": "变更域排序：需求+设计变更→1)-2)-3)；代码变更→3)-1)-2)；其余按原显示序", "verify": "UI 状态 + CR.domains 核对" },
+    { "rcId": "RC-032", "corresponds": ["REQ-036", "SC-026", "CR-004"], "item": "资料权限矩阵：各步骤白名单准确（初始聊天每步/需求→初始聊天/设计→需求+初始聊天/代码→设计/测试→需求+设计）；越权调用拒绝并记录", "verify": "生成任务白名单断言 + 拒绝行为 + audit.log" },
+    { "rcId": "RC-033", "corresponds": ["REQ-037", "SC-027", "CR-005"], "item": "过程数据 JSON 真源：产物以 JSON 存储为真源；插件读取层读 JSON；MD 仅按需导出且内容与 JSON 源一致；未导出不产生 MD 文件；既有 MD 历史保留（exports/history/）", "verify": "导出断言测试 + 迁移等价性核验报告 + 文件系统检查 + audit.log 核对" }
   ]
 }

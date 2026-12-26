@@ -4,6 +4,7 @@
  * AI 不得自行放宽验收条件（REQ-012，写入任务硬约束）。
  */
 import type { AgentTask, JsonValue } from '../core/types.js';
+import { materialTaskInputs } from '../core/material-matrix.js';
 import type { ExitCheckResult, InputPackage, PostProcessResult, SfStageContext, StageExecutor } from '../core/stage-executor.js';
 import { DialogueKit } from './dialogue-kit.js';
 
@@ -74,7 +75,8 @@ export class S01RequirementsExecutor implements StageExecutor {
         '用户确认后冻结为 v1.0（§8.3 评审确认固化；版本号只增不改）',
         '范围受控：范围外内容只进排除清单（REQ-010）',
       ],
-      inputs: inputs.data,
+      // CR-004/REQ-036：按步骤注入资料白名单（设计 §3.7；适配层据此过滤会话上下文与产物引用）。
+      inputs: { ...inputs.data, materials: materialTaskInputs(ctx.stageId) ?? null },
       budgetRemaining: ctx.budget.remaining(),
     };
   }

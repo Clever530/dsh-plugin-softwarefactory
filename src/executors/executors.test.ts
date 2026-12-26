@@ -397,3 +397,21 @@ describe('S05 验收执行器（REQ-014/016）', () => {
     expect(result.humanPending).toEqual(['acceptance-decision']);
   });
 });
+
+describe('CR-004 资料白名单注入（REQ-036/设计 §3.7：buildTask 按步骤注入白名单构造 AgentTask）', () => {
+  const cases = [
+    { stage: 'S01', executor: new S01RequirementsExecutor(), step: 'requirement-gen', whitelist: ['initial-chat'] },
+    { stage: 'S02', executor: new S02DesignExecutor(), step: 'design-gen', whitelist: ['initial-chat', 'requirement'] },
+    { stage: 'S03', executor: new S03BuildExecutor(), step: 'code-gen', whitelist: ['initial-chat', 'design'] },
+    { stage: 'S04', executor: new S04TestExecutor(), step: 'test-gen', whitelist: ['initial-chat', 'requirement', 'design'] },
+    { stage: 'S05', executor: new S05AcceptanceExecutor(), step: 'acceptance', whitelist: ['initial-chat', 'preview', 'feedback'] },
+  ];
+  it.each(cases)('$stage buildTask 注入 materials 白名单（$step）', ({ stage, executor, step, whitelist }) => {
+    const ctx = makeCtx(makeRoot(), stage);
+    const task = executor.buildTask(ctx, { complete: true, gaps: [], data: {} });
+    const materials = task.inputs.materials as { step?: string; stage?: string; whitelist?: string[] } | null;
+    expect(materials?.step).toBe(step);
+    expect(materials?.stage).toBe(stage);
+    expect(materials?.whitelist).toEqual(whitelist);
+  });
+});
