@@ -21,6 +21,12 @@ export interface ProjectRecord {
   lastOpenedAt: string;
 }
 
+export interface CreateProjectResult {
+  project: ProjectRecord;
+  /** true=新建登记；false=名称命中既有项目（已关联，未重复创建）。 */
+  created: boolean;
+}
+
 interface ProjectsFile {
   projects: ProjectRecord[];
   updatedAt: string;
@@ -42,10 +48,29 @@ const SKELETON_DIRS = [
   'exports/history', 'dialogue', 'docs',
 ];
 
-/** 项目名 → projectId slug（非字母数字 → '-'；中文保留；冲突调用方加后缀）。 */
+/** 文件系统禁止字符（Windows 目录名非法字符 + 控制字符）。 */
+const FORBIDDEN_NAME_CHARS = /[\\/:*?"<>|\u0000-\u001f]/;
+/** Windows 系统保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9，不区分大小写）。 */
+const RESERVED_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+
+/**
+ * 项目名 → projectId（2026-12-26 用户缺陷修复 3）：保持原有名称（含空格等合法字符），不再连字符化。
+ * 仅校验目录名 / DSH 工作区起名要求：非空、不含禁止字符、非系统保留名、不以句点结尾；不满足时如实抛错
+ * （不静默改写）。DSH 工作区按 path 幂等注册、标题取目录名（rename 仅要求「唯一且非空」），空格不违反宿主要求。
+ */
 export function projectSlug(name: string): string {
-  const slug = name.trim().replace(/[^\p{L}\p{N}-]+/gu, '-').replace(/^-+|-+$/g, '');
-  return slug || 'project';
+  const trimmed = name.trim();
+  if (!trimmed) throw new ValidationError(['ProjectRegistry: 项目名不能为空']);
+  if (FORBIDDEN_NAME_CHARS.test(trimmed)) {
+    throw new ValidationError(['ProjectRegistry: 项目名不能包含 \\ / : * ? " < > | 或控制字符']);
+  }
+  if (trimmed.endsWith('.')) {
+    throw new ValidationError(['ProjectRegistry: 项目名不能以句点结尾（文件系统会剥离尾随句点，导致名称与目录不一致）']);
+  }
+  if (RESERVED_NAME.test(trimmed)) {
+    throw new ValidationError(['ProjectRegistry: 项目名不能使用系统保留名（CON/PRN/AUX/NUL/COM*/LPT*）']);
+  }
+  return trimmed;
 }
 
 export class ProjectRegistry {
@@ -90,16 +115,25 @@ export class ProjectRegistry {
   /**
    * 新建项目：工作区根下创建项目目录 + 初始化工程结构（sf.json/process/artifacts 骨架）+ 登记 + 审计。
    * rootPath 缺省=当前工程根/<name>；必须位于当前工程根之下（越界拒绝——REQ-016 写路径不变）。
+   * 同名关联（2026-12-26 用户缺陷修复 2）：名称命中既有项目 → 不重复创建，直接关联（select 语义）返回。
    */
-  async create(input: { name: string; rootPath?: string; dialogRef?: string }): Promise<ProjectRecord> {
+  async create(input: { name: string; rootPath?: string; dialogRef?: string }): Promise<CreateProjectResult> {
     const name = input.name.trim();
     if (!name) throw new ValidationError(['ProjectRegistry.create: name required']);
     if (!this.projectRoot) throw new ValidationError(['ProjectRegistry.create: projectRoot unavailable']);
     const base = path.resolve(this.projectRoot);
     const projects = await this.list();
-    // projectId 冲突 → 后缀消解（仅查 projectId——2026-12-26 缺陷修复：原循环条件含 rootPath===requested，
-    // 同名项目默认 rootPath 相同 → 条件恒真 → 死循环挂起 vitest）。
-    let projectId = projectSlug(name);
+    // 项目名合法性校验 + projectId（保持原名；非法名在此抛错——用户缺陷修复 3）。
+    const requestedId = projectSlug(name);
+    // 同名关联：名称（或 projectId）命中既有项目 → 不新建目录/登记，按 select 语义关联既有项目
+    // （更新 lastOpenedAt + 审计），客户端跳转至它。用户指令「输入相同名称应关联到对应项目」。
+    const existing = projects.find(record => record.name === name || record.projectId === requestedId);
+    if (existing) {
+      const selected = await this.select(existing.projectId, input.dialogRef);
+      return { project: selected, created: false };
+    }
+    // projectId 冲突 → 后缀消解（同名已在上方关联；此处仅防极端 projectId 碰撞；保持原名）。
+    let projectId = requestedId;
     if (projects.some(record => record.projectId === projectId)) {
       let suffix = 2;
       while (projects.some(record => record.projectId === `${projectId}-${suffix}`)) suffix += 1;
@@ -145,7 +179,7 @@ export class ProjectRegistry {
     await this.write(projects);
     await this.audit(AUDIT_ACTIONS.projectCreate, projectId, '未登记', `name=${name} rootPath=${requested}`, '工作区根下创建项目目录并初始化工程结构（设计 §3.7）', input.dialogRef);
     this.eventBus.emit('project.created', { projectId, name }, at);
-    return record;
+    return { project: record, created: true };
   }
 
   /** 项目选择（服务端半）：更新 lastOpenedAt + 审计；工作区/会话切换由客户端 DSH 原生完成。 */
@@ -159,5 +193,23 @@ export class ProjectRegistry {
     await this.audit(AUDIT_ACTIONS.projectSelect, projectId, `lastOpenedAt=${before}`, `lastOpenedAt=${record.lastOpenedAt}`, '项目选择：客户端切换工作区与会话（设计 §3.7）', dialogRef);
     this.eventBus.emit('project.selected', { projectId }, record.lastOpenedAt);
     return record;
+  }
+
+  /**
+   * 项目删除（仅注销登记）：从登记表移除记录 + 审计；磁盘文件保留。
+   * 红线约束（REQ-017）：删除真实数据须显式授权——本方法只移除登记，不触碰项目目录；
+   * 目录清理须用户在文件系统另行操作（客户端确认文案如实说明）。
+   */
+  async remove(projectId: string, dialogRef?: string): Promise<void> {
+    const projects = await this.list();
+    const record = projects.find(item => item.projectId === projectId);
+    if (!record) throw new ValidationError([`ProjectRegistry.remove: unknown project ${projectId}`]);
+    await this.write(projects.filter(item => item.projectId !== projectId));
+    await this.audit(
+      AUDIT_ACTIONS.projectRemove, projectId,
+      `name=${record.name} rootPath=${record.rootPath}`, '已注销登记（磁盘文件保留）',
+      '需求提出者工作区删除项目：仅移除登记记录，项目目录保留（REQ-017 红线：不删除真实数据）', dialogRef,
+    );
+    this.eventBus.emit('project.removed', { projectId }, this.now());
   }
 }

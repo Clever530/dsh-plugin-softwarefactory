@@ -2,9 +2,12 @@
  * sf-adapters-dsh · 需求提出者工作区数据派生（CR-004/REQ-026~036，设计 §3.7；预览 v0.2）。
  * 只读路由 GET /sf/workspace：项目列表 + 六模块生命周期状态 + 显示顺序 + 资料权限矩阵 + 变更域。
  * 派生原则（设计 §3.7）：模块可用性由阶段状态与产物状态派生（stageStates/产物版本记录）；
+ * 入口可见性（用户指令 2026-12-26）：按钮有效期=enabled 派生窗口，有效期外 Client 不渲染该按钮
+ * （消失而非禁用提示）；gone 模块态不再展示「入口已消失」提示。
  * 显示顺序 Client 侧纯计算——常态：当前步骤置顶 + 已完成步骤按流程序 + 变更模块恒显，未进行步骤隐藏；
- * 变更态：按 CR.domains 排序——变更涉及域置顶（域间按流程序），其余按原显示序。
- * 写操作（新建/选择项目、变更域设置）经 POST /sf/action 与 sf_* 工具族（REQ-016 单写者）。
+ * 变更态：按 CR.domains 自动排序（未显式设置 domains 的 CR 经 deriveDomainsFromTargets 自动识别），
+ * 变更涉及域置顶（域间按流程序），其余按原显示序。
+ * 写操作（新建/选择项目）经 POST /sf/action 与 sf_* 工具族（REQ-016 单写者）。
  */
 import type { StorageAdapter } from '../../core/storage-interface.js';
 import type { WorkItem } from '../../core/types.js';
@@ -14,8 +17,9 @@ import { MATERIAL_STEP_LABELS, MATERIAL_WHITELIST, type MaterialStep } from '../
 export interface WorkspaceAction {
   id: string;
   label: string;
+  /** 有效期窗口内=true；窗口外 Client 不渲染该按钮（消失，非禁用提示——用户指令 2026-12-26）。 */
   enabled: boolean;
-  /** 入口消失原因/提示（gone 状态说明）。 */
+  /** 可见按钮的提示文本（title）。 */
   note?: string;
   kind: 'generate' | 'view' | 'modify' | 'run' | 'accept' | 'change';
 }
@@ -25,7 +29,7 @@ export interface WorkspaceModule {
   label: string;
   /** 未进行步骤隐藏（visible=false）；变更模块恒显。 */
   visible: boolean;
-  /** 生命周期：ok=可用；gone=入口已使用/消失；none=未开始；pending=进行中。 */
+  /** 生命周期：ok=可用；gone=有效期已过（入口不展示、无提示）；none=未开始；pending=进行中。 */
   state: 'ok' | 'gone' | 'none' | 'pending';
   actions: WorkspaceAction[];
   note?: string;
@@ -105,13 +109,15 @@ function stageState(workItem: WorkItem | undefined, stageId: string): string {
 const STARTED_STATES = new Set(['running', 'confirmed', 'baselined', 'merged']);
 
 /**
- * 六模块派生（设计 §3.7 生命周期）：
- * ① 需求：生成入口使用一次后消失（产物存在→gone）；查看可全部缩放；修改=生成后、设计开始前。
- * ② 设计：修改=设计生成后、代码生成开始前（代码开始→消失）。
- * ③ 代码：修改代码生成后始终可用（无失效条件）。
- * ④ 测试：修改窗口=代码生成后至验收前；执行=用例生成后；结果与 Run/Evidence 一致。
- * ⑤ 验收：S05 流程（体验/接受/放弃，四动作独立 REQ-014）。
- * ⑥ 变更：工作区新建对话实现变更（恒显）。
+ * 六模块派生（设计 §3.7 生命周期；有效期窗口=enabled，窗口外按钮消失——用户指令 2026-12-26）：
+ * ① 需求：生成需求有效期=初始聊天→生成需求完成；需求修改=生成需求完成→设计生成开始；查看=生成后。
+ * ② 设计：生成设计=需求生成后→设计生成完成；设计修改=设计生成完成→代码生成开始；查看=生成后。
+ * ③ 代码：生成代码=设计生成完成→代码生成完成；代码生成结果=生成后（跳转代码目录）；
+ *    代码修改=代码生成后始终可用（无失效条件）。
+ * ④ 测试：用例生成=代码生成后至验收前（用一次后消失）；用例修改=代码生成后至验收前；
+ *    查看/执行/结果=用例生成后；结果与 Run/Evidence 一致。
+ * ⑤ 验收：S05 窗口内（体验/接受/放弃/继续修改，四动作独立 REQ-014）。
+ * ⑥ 变更：工作区新建对话实现变更（恒显；跳转项目工作区新对话）。
  */
 export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<WorkspaceData> {
   const workItem = input.workItems[input.workItems.length - 1];
@@ -151,11 +157,11 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
     visible: visibleByStage('S01') || reqGenerated,
     state: reqGenerated ? (designStarted ? 'gone' : 'ok') : (s01State === 'not-started' ? 'none' : 'pending'),
     actions: [
-      { id: 'req-generate', label: '生成需求', kind: 'generate', enabled: !reqGenerated, note: reqGenerated ? '入口使用一次后消失（产物已生成）' : undefined },
-      { id: 'req-view', label: '需求查看', kind: 'view', enabled: reqGenerated, note: reqGenerated ? undefined : '待需求生成（可全部缩放）' },
-      { id: 'req-modify', label: '需求修改', kind: 'modify', enabled: reqGenerated && !designStarted, note: !reqGenerated ? '待需求生成' : designStarted ? '设计生成已开始——修改入口消失' : undefined },
+      { id: 'req-generate', label: '生成需求', kind: 'generate', enabled: !reqGenerated },
+      { id: 'req-view', label: '需求查看', kind: 'view', enabled: reqGenerated, note: '可全部缩放' },
+      { id: 'req-modify', label: '需求修改', kind: 'modify', enabled: reqGenerated && !designStarted },
     ],
-    note: reqGenerated ? `需求卡已生成（${s01State === 'confirmed' || s01State === 'baselined' ? '已冻结' : '草案'}）` : '根据对话生成需求——入口使用一次后消失',
+    note: reqGenerated ? `需求卡已生成（${s01State === 'confirmed' || s01State === 'baselined' ? '已冻结' : '草案'}）` : '根据对话生成需求',
   });
 
   // ② 设计生成。
@@ -165,9 +171,9 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
     visible: visibleByStage('S02') || designGenerated,
     state: designGenerated ? (codeStarted ? 'gone' : 'ok') : (designStarted ? 'pending' : 'none'),
     actions: [
-      { id: 'design-generate', label: '生成设计', kind: 'generate', enabled: !designGenerated && reqGenerated, note: designGenerated ? '入口使用一次后消失（产物已生成）' : !reqGenerated ? '待需求生成' : undefined },
-      { id: 'design-view', label: '设计查看', kind: 'view', enabled: designGenerated, note: designGenerated ? undefined : '待设计生成（可全部缩放）' },
-      { id: 'design-modify', label: '设计修改', kind: 'modify', enabled: designGenerated && !codeStarted, note: !designGenerated ? '待设计生成' : codeStarted ? '代码生成已开始——修改入口消失' : undefined },
+      { id: 'design-generate', label: '生成设计', kind: 'generate', enabled: !designGenerated && reqGenerated },
+      { id: 'design-view', label: '设计查看', kind: 'view', enabled: designGenerated, note: '可全部缩放' },
+      { id: 'design-modify', label: '设计修改', kind: 'modify', enabled: designGenerated && !codeStarted },
     ],
     note: designGenerated ? `设计说明已生成（${s02State === 'confirmed' || s02State === 'baselined' ? '已冻结' : '草案'}）` : '根据初始对话（需求生成前）与需求生成设计',
   });
@@ -179,9 +185,9 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
     visible: visibleByStage('S03') || codeGenerated,
     state: codeGenerated ? 'ok' : (codeStarted ? 'pending' : 'none'),
     actions: [
-      { id: 'code-generate', label: '生成代码', kind: 'generate', enabled: designGenerated && !codeGenerated, note: codeGenerated ? '代码已生成（修改始终可用）' : !designGenerated ? '待设计生成' : undefined },
-      { id: 'code-view', label: '结果查看', kind: 'view', enabled: codeGenerated, note: codeGenerated ? undefined : '待代码生成' },
-      { id: 'code-modify', label: '代码修改', kind: 'modify', enabled: codeGenerated, note: codeGenerated ? undefined : '代码生成后始终可用（无失效条件）——待代码生成' },
+      { id: 'code-generate', label: '生成代码', kind: 'generate', enabled: designGenerated && !codeGenerated },
+      { id: 'code-view', label: '代码生成结果', kind: 'view', enabled: codeGenerated, note: '跳转代码目录' },
+      { id: 'code-modify', label: '代码修改', kind: 'modify', enabled: codeGenerated, note: '代码生成后始终可用（无失效条件）' },
     ],
     note: codeGenerated ? '代码已生成——修改无失效条件' : '根据设计生成代码',
   });
@@ -194,10 +200,10 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
     visible: visibleByStage('S04') || testCasesGenerated,
     state: testCasesGenerated ? 'ok' : (s04State !== 'not-started' ? 'pending' : 'none'),
     actions: [
-      { id: 'test-cases-generate', label: '生成测试用例', kind: 'generate', enabled: testWindow && !testCasesGenerated, note: testCasesGenerated ? '入口使用一次后消失（用例已生成）' : !testWindow ? '修改窗口=代码生成后至验收前' : undefined },
-      { id: 'test-cases-view', label: '用例查看', kind: 'view', enabled: testCasesGenerated, note: testCasesGenerated ? undefined : '待用例生成' },
-      { id: 'test-cases-modify', label: '用例修改', kind: 'modify', enabled: testWindow, note: testWindow ? undefined : '窗口=代码生成后至验收前' },
-      { id: 'test-run', label: '进行测试', kind: 'run', enabled: testCasesGenerated, note: testCasesGenerated ? undefined : '用例生成后可用' },
+      { id: 'test-cases-generate', label: '生成测试用例', kind: 'generate', enabled: testWindow && !testCasesGenerated },
+      { id: 'test-cases-view', label: '用例查看', kind: 'view', enabled: testCasesGenerated },
+      { id: 'test-cases-modify', label: '用例修改', kind: 'modify', enabled: testWindow, note: '窗口=代码生成后至验收前' },
+      { id: 'test-run', label: '进行测试', kind: 'run', enabled: testCasesGenerated },
       { id: 'test-results', label: '测试结果查看', kind: 'view', enabled: testCasesGenerated, note: '与 Run/Evidence 一致' },
     ],
     note: testCasesGenerated ? '测试用例已生成——执行窗口开放' : '根据需求和设计生成测试用例（默认不读代码；放大须用户确认——Q10）',
@@ -210,7 +216,7 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
     visible: visibleByStage('S05') || acceptanceStarted,
     state: acceptanceDone ? 'gone' : (acceptanceStarted ? 'pending' : 'none'),
     actions: [
-      { id: 'accept-preview', label: '体验', kind: 'accept', enabled: acceptanceStarted && !acceptanceDone, note: acceptanceDone ? '验收已完成' : !acceptanceStarted ? '待进入验收（S05）' : undefined },
+      { id: 'accept-preview', label: '体验', kind: 'accept', enabled: acceptanceStarted && !acceptanceDone },
       { id: 'accept-accept', label: '接受', kind: 'accept', enabled: acceptanceStarted && !acceptanceDone, note: '四动作独立（REQ-014）——合并不自动发布' },
       { id: 'accept-abandon', label: '放弃', kind: 'accept', enabled: acceptanceStarted && !acceptanceDone, note: '放弃不影响原版本（REQ-014）' },
       { id: 'accept-continue', label: '继续修改', kind: 'accept', enabled: acceptanceStarted && !acceptanceDone, note: '四动作独立（REQ-014）' },
@@ -225,9 +231,9 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
     visible: true,
     state: input.changes.length > 0 ? 'ok' : 'none',
     actions: [
-      { id: 'change-new', label: '工作区新建对话实现变更', kind: 'change', enabled: true, note: '对应 CR 变更流程 §7' },
+      { id: 'change-new', label: '工作区新建对话实现变更', kind: 'change', enabled: true, note: '跳转项目工作区并开启新对话——CR 变更流程 §7' },
     ],
-    note: input.changes.length > 0 ? `变更 ${input.changes.length} 项（CR 记录可追溯）` : '工作区新建对话实现变更——CR 记录可追溯',
+    note: input.changes.length > 0 ? `变更 ${input.changes.length} 项（CR 记录可追溯；变更域自动识别排序）` : '工作区新建对话实现变更——CR 记录可追溯',
   });
 
   // 显示顺序（REQ-034/REQ-035）。
@@ -270,6 +276,54 @@ export function computeActiveDomains(changes: Array<{ status: string; domains?: 
     if (isActive && change.domains) for (const domain of change.domains) active.add(domain);
   }
   return [...active];
+}
+
+/** 阶段 → 变更域（type=stage 目标映射）。 */
+const STAGE_DOMAIN: Record<number, string> = { 1: 'requirement', 2: 'design', 3: 'code', 4: 'test', 5: 'acceptance' };
+/** 产物家族前缀 → 变更域（自动识别映射；数组顺序即匹配优先级——验收场景先于验收）。 */
+const TARGET_DOMAIN_PATTERNS: Array<[RegExp, string]> = [
+  [/^需求卡/, 'requirement'],
+  [/^验收场景/, 'requirement'],
+  [/^设计说明/, 'design'],
+  [/^测试/, 'test'],
+  [/^验收/, 'acceptance'],
+];
+/** 变更域流程序（并集去重输出序）。 */
+const DOMAIN_FLOW: string[] = ['requirement', 'design', 'code', 'test', 'acceptance'];
+
+/**
+ * 变更域自动识别（用户指令 2026-12-26：读取变更单后自动识别变更域并排序，无需人工勾选）：
+ * CR 未显式设置 domains 时的派生依据——targets 中产物目标按家族前缀映射（需求卡/验收场景→requirement、
+ * 设计说明→design、测试*→test、验收*→acceptance）；代码目标（type=code）→code；
+ * 阶段目标（type=stage + S0X）→对应域。多目标取并集，按流程序输出去重排序；
+ * 无法识别 → 空数组（排序回退常态）。显式 domains 始终优先（调用方在读取层保证）。
+ */
+export function deriveDomainsFromTargets(targets: unknown): string[] {
+  const found = new Set<string>();
+  const list = Array.isArray(targets) ? targets : [];
+  for (const target of list) {
+    let type = '';
+    let id = '';
+    if (typeof target === 'string') id = target;
+    else if (target !== null && typeof target === 'object') {
+      const record = target as Record<string, unknown>;
+      if (typeof record.type === 'string') type = record.type;
+      if (typeof record.id === 'string') id = record.id;
+    }
+    if (type === 'code') { found.add('code'); continue; }
+    if (type === 'stage') {
+      const match = /^S0([1-5])$/.exec(id);
+      const domain = match ? STAGE_DOMAIN[Number(match[1])] : undefined;
+      if (domain) found.add(domain);
+      continue;
+    }
+    let matched = false;
+    for (const [pattern, domain] of TARGET_DOMAIN_PATTERNS) {
+      if (pattern.test(id)) { found.add(domain); matched = true; break; }
+    }
+    if (!matched && /^src([\\/]|$)/.test(id)) found.add('code');
+  }
+  return DOMAIN_FLOW.filter(domain => found.has(domain));
 }
 
 /**

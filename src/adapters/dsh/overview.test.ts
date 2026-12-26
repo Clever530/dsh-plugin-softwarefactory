@@ -548,13 +548,14 @@ describe('deriveStageArtifacts（五卡）', () => {
     expect(s03?.items.some(item => item.name === '返工范围' && String(item.text).includes('第二轮'))).toBe(true);
   });
 
-  it('S04/S05：未生成占位（不空白不报错，条目空 + 预期产物简述）', () => {
+  it('S04/S05：未生成占位（不空白不报错；不注入固定描述，内容随生成填充）', () => {
     for (const index of [3, 4]) {
       const card = cards[index];
       expect(card?.status).toContain('未生成');
       expect(card?.statusKind).toBe('none');
       expect(card?.items).toHaveLength(0);
-      expect(card?.brief.some(line => line.startsWith('预期产物：'))).toBe(true);
+      expect(card?.brief).toHaveLength(0);
+      expect(card?.itemsLabel).toBe('');
     }
   });
 });

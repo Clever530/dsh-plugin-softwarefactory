@@ -925,17 +925,15 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
     }
 
     // S04/S05 及未生成阶段：「未生成」占位。
+    // 不注入模型固定描述（目标/预期产物/准出标准）——空项目不显示固定文案；
+    // 卡片内容随项目真实生成内容填充（用户指令 2026-12-26）。
     cards.push({
       stageId: stage.stageId, name: stage.name, purpose: stage.purpose,
       status: '未生成 · 阶段未开始', statusKind: 'none',
-      brief: [
-        `目标：${stage.purpose}`,
-        `预期产物：${stage.outputs.join(' / ')}`,
-        `准出标准：${stage.exitCriteria.join('；')}`,
-      ],
-      itemsLabel: '预期产物（未生成）',
+      brief: [],
+      itemsLabel: '',
       items: [],
-      note: '阶段未开始——进入本阶段后本卡片条目替换为真实产物记录。',
+      note: '进入本阶段并生成产物后，此处填充真实产物记录。',
       src: `待生成（artifacts/${stage.stageId}/）`,
     });
   }
