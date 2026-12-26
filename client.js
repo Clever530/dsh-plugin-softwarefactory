@@ -1741,13 +1741,24 @@ window.__ModuleLoader__.load({
         //    no error at all」——2026-12-26 实测置于 ctx.effect 内致整插件激活挂起、左侧入口一并消失；
         // ② 主体注册到 keyed sidebar.right.pane.tab 槽（key=类型 id），复用 Panel 全视图（双视图+总览）。
         // guide 入口契约（tab-registry.ts SidebarRightGuideEntry）：id + order（必填）+ title thunk。
-        // ctx.sidebarRight/sidebarRightTabs 为 cordis Context 接口扩展（裸 ctx 属性，不在 Client Service 目录），
-        // 缺失/注册失败时如实告警不静默；package.json inject 保证 sidebar-right 先于本插件加载。
+        // ctx.sidebarRight/sidebarRightTabs 为 cordis Context 接口扩展（裸 ctx 属性，不在 Client Service 目录）。
+        // inject 声明已回退（loader 层解析未验证，曾疑致 client 半不激活）→ 加载序无保证：sidebar-right
+        // 可能晚于本插件 apply。故类型注册用 effect 外顶层轮询重试（register() 追加 effect 到调用方 fiber，
+        // 定时器回调内无 effect 作用域，安全）；始终不可得时如实告警不静默、不拖垮激活。
         const tRight = ctx.locale.bind(NS);
         let disposeRightType = null;
-        if (dshCtx.sidebarRightTabs && typeof dshCtx.sidebarRightTabs.register === 'function') {
+        let rightTabDisposed = false;
+        let rightTabAttempts = 0;
+        const tryRegisterRightTab = () => {
+          if (rightTabDisposed || disposeRightType) return;
+          const tabs = dshCtx.sidebarRightTabs;
+          if (!tabs || typeof tabs.register !== 'function') {
+            if (rightTabAttempts++ < 20) window.setTimeout(tryRegisterRightTab, 300);
+            else console.warn('sf: sidebarRightTabs unavailable after retries — right sidebar tab not registered');
+            return;
+          }
           try {
-            disposeRightType = dshCtx.sidebarRightTabs.register({
+            disposeRightType = tabs.register({
               id: PANEL_ID,
               kind: PANEL_ID,
               title: () => tRight('panel'),
@@ -1756,14 +1767,17 @@ window.__ModuleLoader__.load({
           } catch (err) {
             console.warn('sf: sidebarRightTabs.register failed — right sidebar tab not registered:', err);
           }
-        } else {
-          console.warn('sf: sidebarRightTabs unavailable — right sidebar tab not registered');
-        }
+        };
+        tryRegisterRightTab();
         ctx.effect(() => {
           const disposeBody = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
             name: 'sidebar.right.pane.tab', key: PANEL_ID,
           }, Panel));
-          return () => { disposeBody(); if (disposeRightType) disposeRightType(); };
+          return () => {
+            rightTabDisposed = true;
+            disposeBody();
+            if (disposeRightType) disposeRightType();
+          };
         }, 'sf: right sidebar tab');
       },
     };
