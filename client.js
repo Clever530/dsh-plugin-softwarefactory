@@ -718,30 +718,22 @@ window.__ModuleLoader__.load({
         }
       };
 
-      // DSH 原生面板链路（用户指令 2026-12-26 缺陷修复 1/2/3）：项目跳转/新建/变更后打开 SF 面板并切需求提出者视图。
-      // openWorkspace 的 replaceMain 收尾 selectPanel(null)（回会话视图），故导航完成后须再选回 SF 面板；
-      // panelInfo 校验 + 重试防异步导航覆盖选择（用户报告缺陷：跳转后未打开面板/未切视图）。
-      const openRequester = () => {
-        if (props.onRequesterView) props.onRequesterView();
-        const attempt = (left) => {
-          const layout = dshCtx && dshCtx.layout;
-          if (!layout || typeof layout.selectPanel !== 'function') {
-            if (left <= 0) console.warn('sf: layout service unavailable — cannot open SF panel after navigation');
-            else window.setTimeout(() => attempt(left - 1), 80);
-            return;
-          }
-          try {
-            layout.selectPanel(PANEL_ID);
-            const info = layout.panelInfo && typeof layout.panelInfo.getSnapshot === 'function'
-              ? layout.panelInfo.getSnapshot() : null;
-            if (!info || info.activePanelId === PANEL_ID) return;
-          } catch (err) {
-            console.warn('sf: layout.selectPanel failed:', err);
-          }
-          if (left > 0) window.setTimeout(() => attempt(left - 1), 80);
-          else console.warn('sf: SF panel selection did not stick after navigation');
-        };
-        attempt(3);
+      // 右侧边栏链路（用户澄清 2026-12-26：需求提出者视图应在右侧边栏加载显示，不是左侧边栏）：
+      // openWorkspace 的 replaceMain 收尾 selectPanel(null)（回会话视图）——正是「进入新会话」的预期；
+      // 导航成功后 ctx.sidebarRight.openTab(kind) 打开 SF 右侧 tab 并自动展开列（右面板 session 作用域，
+      // 以屏上会话为目标——新建流程的新会话）。无屏上会话时 openTab 抛错（README：no surface without
+      // a session），此处如实告警不静默。失败路径不切任何 seat：navMsg 留在用户当前面板内可见。
+      const openRightTab = () => {
+        const sr = dshCtx && dshCtx.sidebarRight;
+        if (!sr || typeof sr.openTab !== 'function') {
+          console.warn('sf: sidebarRight service unavailable — cannot open right sidebar tab after navigation');
+          return;
+        }
+        try {
+          sr.openTab(PANEL_ID);
+        } catch (err) {
+          console.warn('sf: sidebarRight.openTab failed:', err);
+        }
       };
 
       // 展开卡数据（/sf/overview 工程视图聚合；按需加载一次，项目感知）。
@@ -769,8 +761,7 @@ window.__ModuleLoader__.load({
             // 新工作区无既有会话 → openWorkspace 经 connectBlank 创建新会话并导航（生成工作区+新对话一步到位）。
             await dshCtx.uiWorkspace.openWorkspace(wsId);
           }, created ? t('wsNavCreated') : t('wsNavAssociated'), `项目 ${name} → ${rootPath}`);
-          // 成功与失败都回 SF 面板：失败时 navMsg 错误（含 rootPath）在面板内可见，便于定位。
-          openRequester();
+          if (ok) openRightTab();
         } else {
           setNavMsg({ text: String((result && result.message) || 'create failed'), ok: false });
         }
@@ -789,7 +780,7 @@ window.__ModuleLoader__.load({
             const wsId = await ensureProjectWorkspace(rootPath);
             await dshCtx.uiWorkspace.openWorkspace(wsId);
           }, t('wsNavJumped'), `项目 ${result.project.name} → ${rootPath}`);
-          openRequester();
+          if (ok) openRightTab();
         } else {
           setNavMsg({ text: String((result && result.message) || 'select failed'), ok: false });
         }
@@ -808,7 +799,7 @@ window.__ModuleLoader__.load({
           const sessionId = await dshCtx.uiWorkspace.connectWorkspace(wsId);
           dshCtx.uiWorkspace.openSession(sessionId);
         }, okText, `项目 → ${rootPath}`);
-        openRequester();
+        if (ok) openRightTab();
       };
       const onChangeNew = () => jumpToWorkspaceDialogue(t('wsNavChange'));
       const onDialogueAction = () => jumpToWorkspaceDialogue(t('wsNavDialogue'));
@@ -1743,6 +1734,30 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main', key: PANEL_ID, locale: NS,
         }, Panel)), 'sf: main panel');
+        // 右侧边栏 tab（用户澄清 2026-12-26：需求提出者视图在右侧边栏加载显示）：
+        // 官方两段注册（dsh-client-ui-sidebar-right README「Extension seats」，documentpreview 为活例）：
+        // ① 类型声明 ctx.sidebarRightTabs.register（页类型：无 patterns、按 kind 打开；guide 入口卡供引导页打开）；
+        // ② 主体注册到 keyed sidebar.right.pane.tab 槽（key=类型 id），复用 Panel 全视图（双视图+总览）。
+        // ctx.sidebarRight/sidebarRightTabs 为 cordis Context 接口扩展（裸 ctx 属性，不在 Client Service 目录），
+        // 缺失时如实告警不静默；package.json inject 保证 sidebar-right 先于本插件加载。
+        ctx.effect(() => {
+          const tabs = dshCtx.sidebarRightTabs;
+          if (!tabs || typeof tabs.register !== 'function') {
+            console.warn('sf: sidebarRightTabs unavailable — right sidebar tab not registered');
+            return;
+          }
+          const t = ctx.locale.bind(NS);
+          const disposeType = tabs.register({
+            id: PANEL_ID,
+            kind: PANEL_ID,
+            title: () => t('panel'),
+            guide: [{ id: PANEL_ID, title: t('panel') }],
+          });
+          const disposeBody = ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+            name: 'sidebar.right.pane.tab', key: PANEL_ID,
+          }, Panel));
+          return () => { disposeBody(); disposeType(); };
+        }, 'sf: right sidebar tab');
       },
     };
   },
