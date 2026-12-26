@@ -57,12 +57,23 @@ describe('waterfall-5 过程模型（§4.2/§4.6）', () => {
 describe('回归检查单（§4.2 检查单覆盖）', () => {
   const checklist = loadRegressionChecklist();
 
-  it('RC-001..RC-018 齐备且编号唯一', () => {
-    expect(checklist.items).toHaveLength(18);
+  it('RC-001..RC-022 齐备且编号唯一（设计 v1.1 §5；CR-003 后 RC-019~022 覆盖 UI 五模块）', () => {
+    expect(checklist.items).toHaveLength(22);
     const ids = checklist.items.map(item => item.rcId);
-    expect(new Set(ids).size).toBe(18);
+    expect(new Set(ids).size).toBe(22);
     expect(ids[0]).toBe('RC-001');
     expect(ids[17]).toBe('RC-018');
+    expect(ids[21]).toBe('RC-022');
+    // CR-003 增补项覆盖 SC-012~016（验收场景 v1.3，16/16）。
+    const scCovered = new Set<string>();
+    for (const item of checklist.items) {
+      for (const ref of item.corresponds) {
+        if (/^SC-\d{3}$/.test(ref)) scCovered.add(ref);
+      }
+    }
+    for (let i = 12; i <= 16; i += 1) {
+      expect(scCovered.has(`SC-${String(i).padStart(3, '0')}`)).toBe(true);
+    }
   });
 
   it('每条检查单有对应引用（corresponds 非空——期望集派生基础）', () => {

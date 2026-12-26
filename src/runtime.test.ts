@@ -30,7 +30,9 @@ describe('createSfRuntime 装配', () => {
     const runtime = await createSfRuntime({ projectRoot: root, now: () => '2026-12-26T01:00:00.000Z' });
     expect(runtime.model.modelId).toBe('waterfall-5');
     expect(runtime.model.stages).toHaveLength(5);
-    expect(runtime.checklist.items).toHaveLength(18);
+    // 检查单 22 条（设计说明 v1.1 §5 冻结；CR-003 后 RC-019~022 覆盖 UI 五模块/SC-012~016）。
+    expect(runtime.checklist.items).toHaveLength(22);
+    expect(runtime.checklist.items.map(item => item.rcId)).toContain('RC-022');
     expect(runtime.executorIds).toEqual(['w5-s01', 'w5-s02', 'w5-s03', 'w5-s04', 'w5-s05']);
     expect(runtime.engine.isPausedByRedline).toBe(false);
     expect(runtime.engine.listWorkItems()).toHaveLength(0);

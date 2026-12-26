@@ -1,8 +1,11 @@
 /**
- * Client 入口（bundle 根）：SF 面板最小双视图（Q4 决定）。
- * 需求提出者视图 + 工程视图，共用同一份状态（GET /sf/state，Host 投影，纯 JSON + stateVersion）。
+ * Client 入口（bundle 根）：SF 面板双视图（Q4 决定）+ 过程总览五模块（CR-003/REQ-021~025）。
+ * 需求提出者视图（不变）+ 过程总览（工程视图扩展，设计说明 v1.1 §3.5；UI 定稿=docs/过程总览-UI预览-v0.6.html，用户确认）。
+ * 数据：GET /sf/state（需求提出者视图）+ GET /sf/overview（过程总览五模块，Host 只读聚合）。
  * 用户动作经 POST /sf/action 与 Agent 工具族共享同一领域服务（一操作两调用方，逻辑只实现一次）。
- * 不用 iframe、不替换应用根；样式用宿主主题令牌（带兜底值）。
+ * 不用 iframe、不替换应用根；样式用宿主主题令牌（带兜底值）；零运行时依赖（图渲染手写 SVG，REQ-022）。
+ * 五模块：① 阶段产物 ② 追溯图（点击关联/同向级联/下级全量）③ 基线 ④ 当前阶段 ⑤ 待办；图交互语义与
+ * src/adapters/dsh/graph-interaction.ts 规范实现一致（bundle 加载机制限制客户端自包含）。
  */
 window.__ModuleLoader__.load({
   id: 'dsh-plugin-softwarefactory',
@@ -47,6 +50,34 @@ window.__ModuleLoader__.load({
         errorPrefix: '状态读取失败：',
         ok: '已提交',
         loading: '…',
+        // 过程总览（CR-003）
+        ovTitle: '过程总览',
+        ovLoading: '读取过程数据…',
+        ovError: '过程总览读取失败：',
+        ovNoOverview: '宿主未提供 /sf/overview 路由（请更新插件版本后重载窗口）。',
+        modArtifacts: '阶段产物',
+        modTrace: '追溯图',
+        modBaselines: '基线',
+        modStage: '当前阶段',
+        ovStageLabel: '当前阶段（常驻）',
+        ovTodoTitle: '待办事项',
+        ovTodoLv1: '一级页面',
+        ovCascade: '级联展开（2 跳）',
+        ovDescBtn: '下级全量',
+        ovReset: '复位',
+        ovTraceEmpty: '（追溯图暂无数据）',
+        ovNoTodos: '无待办',
+        ovUngenerated: '未生成',
+        ovClickItem: '点击条目看具体内容',
+        ovCloseHint: '点击其他区域或按 Esc 关闭',
+        ovBaselineCurrent: '当前基线',
+        ovViewing: '正在查看',
+        ovSrcPrefix: '来源',
+        ovDetailBasis: '依据',
+        ovDetailSource: '来源',
+        ovNodesSuffix: '节点',
+        ovEdgesSuffix: '条边',
+        ovTraceHint: '点击节点查看关联（一跳高亮，可级联/下级全量）；基线纳入关联为淡线（选中基线点亮）。',
       },
       en: {
         panel: 'Software Factory',
@@ -81,11 +112,45 @@ window.__ModuleLoader__.load({
         errorPrefix: 'State fetch failed: ',
         ok: 'Submitted',
         loading: '…',
+        ovTitle: 'Process overview',
+        ovLoading: 'Loading process data…',
+        ovError: 'Overview fetch failed: ',
+        ovNoOverview: 'Host does not serve /sf/overview (update the plugin and reload the window).',
+        modArtifacts: 'Stage artifacts',
+        modTrace: 'Trace graph',
+        modBaselines: 'Baselines',
+        modStage: 'Current stage',
+        ovStageLabel: 'Current stage (persistent)',
+        ovTodoTitle: 'To-dos',
+        ovTodoLv1: 'Top-level',
+        ovCascade: 'Cascade (2 hops)',
+        ovDescBtn: 'All downstream',
+        ovReset: 'Reset',
+        ovTraceEmpty: '(trace graph has no data yet)',
+        ovNoTodos: 'No to-dos',
+        ovUngenerated: 'Not generated',
+        ovClickItem: 'Click an item for details',
+        ovCloseHint: 'Click outside or press Esc to close',
+        ovBaselineCurrent: 'Current baseline',
+        ovViewing: 'Viewing',
+        ovSrcPrefix: 'Source',
+        ovDetailBasis: 'Basis',
+        ovDetailSource: 'Source',
+        ovNodesSuffix: ' nodes',
+        ovEdgesSuffix: ' edges',
+        ovTraceHint: 'Click a node to inspect links (1-hop highlight, cascade / all-downstream available); baseline inclusion links render faint (lit when the baseline is selected).',
       },
     };
 
     async function fetchState() {
       const res = await fetch(API + '/state', { headers: { accept: 'application/json' } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }
+
+    async function fetchOverview() {
+      const res = await fetch(API + '/overview', { headers: { accept: 'application/json' } });
+      if (res.status === 404) throw new Error('NO_ROUTE');
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }
@@ -125,6 +190,154 @@ window.__ModuleLoader__.load({
       '  background:transparent; color:inherit; resize:vertical; min-height:48px; }',
       '.sf-dim { opacity:.65; }',
       '.sf-err { color:rgb(248,113,113); }',
+      // ===== 过程总览（v0.6 定稿布局；主题自适应：表面/边框用宿主令牌，强调色保留定稿色相；与基础类冲突者以 .sf-ov 作用域覆盖） =====
+      '.sf-ov { display:flex; flex-direction:column; gap:12px; }',
+      '.sf-ov .sf-btn { border-radius:6px; font-family:inherit; padding:3px 10px; }',
+      '.sf-ov .sf-btn.active { background:rgba(37,99,235,.15); border-color:rgba(37,99,235,.5); color:#3b82f6; font-weight:600; }',
+      '.sf-ov .sf-btn:disabled { opacity:.5; cursor:default; }',
+      '.sf-card { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:14px 18px; }',
+      '.sf-topbar { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }',
+      '.sf-brand { display:flex; align-items:center; gap:12px; }',
+      '.sf-logo { width:42px; height:42px; border-radius:10px; background:linear-gradient(135deg,#2563eb,#7c3aed);',
+      '  color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:16px; letter-spacing:.5px; flex-shrink:0; }',
+      '.sf-title-lg { font-size:17px; font-weight:700; }',
+      '.sf-subtitle { font-size:12px; opacity:.6; }',
+      '.sf-chips { display:flex; gap:6px; flex-wrap:wrap; }',
+      '.sf-ov .sf-chip { font-size:12px; padding:3px 10px; border-radius:999px; white-space:nowrap;',
+      '  background:rgba(128,128,128,.1); border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); }',
+      '.sf-ov .sf-chip[data-kind="state"] { background:rgba(37,99,235,.12); border-color:rgba(37,99,235,.4); color:#3b82f6; font-weight:600; }',
+      '.sf-ov .sf-chip[data-kind="warn"] { background:rgba(217,119,6,.12); border-color:rgba(217,119,6,.4); color:#d97706; font-weight:600; }',
+      '.sf-sm { display:flex; align-items:center; gap:0; flex-wrap:wrap; }',
+      '.sf-sm-node { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:96px; }',
+      '.sf-sm-dot { width:26px; height:26px; border-radius:50%; border:2px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.35));',
+      '  display:flex; align-items:center; justify-content:center; font-size:12px; opacity:.8; background:transparent; }',
+      '.sf-sm-node.done .sf-sm-dot { background:rgba(5,150,105,.15); border-color:#059669; color:#059669; opacity:1; }',
+      '.sf-sm-node.current .sf-sm-dot { background:#2563eb; border-color:#2563eb; color:#fff; font-weight:700; opacity:1;',
+      '  box-shadow:0 0 0 4px rgba(37,99,235,.18); }',
+      '.sf-sm-name { font-size:12px; opacity:.6; }',
+      '.sf-sm-node.done .sf-sm-name, .sf-sm-node.current .sf-sm-name { font-weight:600; opacity:1; }',
+      '.sf-sm-sub { font-size:11px; color:#d97706; min-height:14px; }',
+      '.sf-sm-link { flex:1; height:2px; background:var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); min-width:18px; margin:0 2px 20px; }',
+      '.sf-sm-link.done { background:#059669; }',
+      '.sf-todo-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }',
+      '.sf-todo-head h2 { font-size:15px; margin:0; }',
+      '.sf-lv1 { font-size:11px; color:#3b82f6; background:rgba(37,99,235,.12); border:1px solid rgba(37,99,235,.35);',
+      '  border-radius:999px; padding:1px 8px; margin-left:6px; vertical-align:2px; font-weight:600; }',
+      '.sf-todo-group { margin-bottom:10px; }',
+      '.sf-todo-group-head { display:flex; align-items:center; gap:8px; margin-bottom:4px; font-size:13px; font-weight:600; }',
+      '.sf-todo-count { font-size:11px; border-radius:999px; padding:0 7px; background:rgba(128,128,128,.15); }',
+      '.sf-todo-item { display:flex; gap:8px; align-items:baseline; padding:5px 8px; border-radius:8px; cursor:pointer;',
+      '  border:1px solid transparent; font-size:12.5px; }',
+      '.sf-todo-item:hover { background:rgba(128,128,128,.08); }',
+      '.sf-todo-item.open { border-color:rgba(37,99,235,.4); background:rgba(37,99,235,.08); }',
+      '.sf-todo-item.warn { color:#d97706; }',
+      '.sf-todo-item.info { color:#3b82f6; }',
+      '.sf-todo-dot { width:7px; height:7px; border-radius:50%; background:currentColor; flex-shrink:0; transform:translateY(-1px); }',
+      '.sf-todo-detail { display:none; margin:2px 8px 6px 23px; font-size:12px; border-left:2px solid rgba(37,99,235,.4); padding:2px 10px; }',
+      '.sf-todo-detail.open { display:block; }',
+      '.sf-todo-detail div { padding:2px 0; }',
+      '.sf-todo-empty { font-size:12px; opacity:.55; padding:2px 8px; }',
+      '.sf-tabs { display:flex; gap:6px; border-bottom:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); padding-bottom:8px; flex-wrap:wrap; }',
+      '.sf-tab { border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); background:transparent; color:inherit;',
+      '  border-radius:8px; padding:5px 14px; font-size:13px; cursor:pointer; font-family:inherit; }',
+      '.sf-tab.active { background:rgba(37,99,235,.12); border-color:rgba(37,99,235,.5); color:#3b82f6; font-weight:600; }',
+      '.sf-art-grid { display:flex; flex-direction:column; gap:12px; margin-top:10px; }',
+      '.sf-art-card { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:14px 18px; }',
+      '.sf-art-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; }',
+      '.sf-art-stage { font-family:Consolas,monospace; font-weight:800; font-size:14px; color:#3b82f6;',
+      '  background:rgba(37,99,235,.12); border-radius:8px; padding:2px 8px; }',
+      '.sf-art-name { font-size:15px; font-weight:700; }',
+      '.sf-st { font-size:11.5px; border-radius:999px; padding:2px 9px; font-weight:600; margin-left:auto; white-space:nowrap; }',
+      '.sf-st-frozen { background:rgba(5,150,105,.14); color:#059669; }',
+      '.sf-st-warn { background:rgba(217,119,6,.14); color:#d97706; }',
+      '.sf-st-none { background:rgba(128,128,128,.14); opacity:.7; }',
+      '.sf-brief { margin:0 0 10px; padding-left:18px; font-size:12.5px; }',
+      '.sf-brief li { margin:2px 0; }',
+      '.sf-art-items-label { font-size:12px; font-weight:600; opacity:.7; margin-bottom:6px; }',
+      '.sf-art-items { display:flex; flex-direction:column; max-height:214px; overflow:auto; }',
+      '.sf-art-row { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:8px; cursor:pointer; font-size:12.5px; }',
+      '.sf-art-row:hover { background:rgba(128,128,128,.08); }',
+      '.sf-art-row.sel { background:rgba(37,99,235,.1); }',
+      '.sf-art-code { font-family:Consolas,monospace; font-weight:700; font-size:11.5px; color:#3b82f6; white-space:nowrap; }',
+      '.sf-art-nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }',
+      '.sf-art-grp { font-size:10.5px; opacity:.55; white-space:nowrap; }',
+      '.sf-art-detail { display:flex; gap:0; margin-top:8px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25));',
+      '  border-radius:10px; overflow:hidden; height:214px; }',
+      '.sf-art-rail { width:210px; flex-shrink:0; border-right:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25));',
+      '  overflow:auto; padding:6px; background:rgba(128,128,128,.05); }',
+      '.sf-art-rail .sf-art-row { padding:4px 6px; }',
+      '.sf-art-body { flex:1; min-width:0; overflow:auto; padding:10px 14px; }',
+      '.sf-art-body h4 { margin:0 0 6px; font-size:13px; }',
+      '.sf-entry { display:flex; gap:8px; padding:3px 0; font-size:12.5px; align-items:baseline; }',
+      '.sf-el { flex-shrink:0; font-weight:600; opacity:.65; min-width:64px; }',
+      '.sf-ev { min-width:0; word-break:break-all; }',
+      '.sf-art-note { font-size:12px; opacity:.65; margin-top:8px; border-top:1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); padding-top:6px; }',
+      '.sf-art-src { font-size:11px; opacity:.5; margin-top:4px; font-family:Consolas,monospace; word-break:break-all; }',
+      '.sf-art-empty { font-size:12.5px; opacity:.55; padding:6px 2px; }',
+      '.sf-trace-detail { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:12px 16px; margin-bottom:10px; }',
+      '.sf-td-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }',
+      '.sf-td-id { font-family:Consolas,monospace; font-weight:800; font-size:14px; }',
+      '.sf-td-status { font-size:11px; border-radius:999px; padding:1px 8px; background:rgba(128,128,128,.14); }',
+      '.sf-td-desc { font-size:12.5px; margin-bottom:4px; }',
+      '.sf-td-src { font-size:11px; opacity:.5; font-family:Consolas,monospace; word-break:break-all; }',
+      '.sf-rel-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }',
+      '.sf-rel-chip { font-size:11.5px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); border-radius:999px;',
+      '  padding:2px 8px; cursor:pointer; background:transparent; color:inherit; font-family:inherit; }',
+      '.sf-rel-chip:hover { border-color:#3b82f6; color:#3b82f6; }',
+      '.sf-rel-chip em { font-style:normal; opacity:.55; margin-right:3px; }',
+      '.sf-trace-canvas { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:10px; overflow:auto; }',
+      '.sf-trace-tools { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:4px 8px 8px; font-size:12.5px; opacity:.8; }',
+      '.sf-trace-tools label { display:flex; align-items:center; gap:5px; cursor:pointer; }',
+      '.sf-legend { display:flex; gap:10px; flex-wrap:wrap; padding:0 8px 6px; }',
+      '.sf-legend span { display:flex; align-items:center; gap:4px; font-size:11.5px; opacity:.7; }',
+      '.sf-legend i { width:10px; height:10px; border-radius:50%; display:inline-block; }',
+      '.sf-ov svg { width:100%; height:auto; display:block; min-width:1080px; }',
+      '.sf-g-col { font-size:13px; font-weight:700; fill:currentColor; opacity:.5; }',
+      '.sf-g-node { cursor:pointer; transition:opacity .18s; }',
+      '.sf-g-node text { font-size:12px; fill:currentColor; pointer-events:none; }',
+      '.sf-g-node.major text { font-size:13px; font-weight:700; }',
+      '.sf-g-edge { stroke:#94a3b8; stroke-width:1.2; opacity:.4; transition:all .18s; fill:none; }',
+      '.sf-g-edge.planned { stroke-dasharray:5 4; }',
+      '.sf-g-edge.bl-ink { opacity:.16; }',
+      '.sf-g-edge.hl { stroke-width:2.4; opacity:1; }',
+      '.sf-g-dim { opacity:.1; }',
+      '.sf-g-edge.bl-ink.sf-g-dim { opacity:.05; }',
+      '.sf-trace-hint { font-size:12px; opacity:.7; margin-top:10px; padding:8px 10px; background:rgba(37,99,235,.08); border-radius:8px; }',
+      '.sf-bl-wrap { display:flex; gap:20px; align-items:flex-start; margin-top:4px; }',
+      '.sf-bl-axis { display:flex; flex-direction:column; gap:8px; width:210px; flex-shrink:0; position:relative; padding:2px 0; }',
+      '.sf-bl-axis::before { content:""; position:absolute; left:16px; top:12px; bottom:12px; width:2px;',
+      '  background:var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); }',
+      '.sf-bl-axis-node { position:relative; display:flex; flex-direction:row; align-items:center; gap:8px; background:none;',
+      '  border:none; cursor:pointer; padding:2px 6px 2px 0; font-family:inherit; text-align:left; border-radius:8px; color:inherit; }',
+      '.sf-bl-axis-node:hover { background:rgba(128,128,128,.08); }',
+      '.sf-bl-dot { width:14px; height:14px; border-radius:50%; background:transparent; border:3px solid #94a3b8; margin-left:10px; z-index:1; flex-shrink:0; }',
+      '.sf-bl-axis-node.current .sf-bl-dot { border-color:#059669; }',
+      '.sf-bl-axis-node.active .sf-bl-dot { border-color:#2563eb; box-shadow:0 0 0 3px rgba(37,99,235,.18); }',
+      '.sf-bl-ver { font-family:Consolas,monospace; font-weight:800; font-size:13.5px; opacity:.75; }',
+      '.sf-bl-axis-node.active .sf-bl-ver { color:#3b82f6; opacity:1; }',
+      '.sf-bl-axis-node.current .sf-bl-ver { color:#059669; opacity:1; }',
+      '.sf-bl-date { font-size:11px; opacity:.55; }',
+      '.sf-bl-content { flex:1; min-width:0; border-left:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); padding-left:20px; }',
+      '.sf-bl-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }',
+      '.sf-bl-id { font-size:18px; font-weight:800; font-family:Consolas,monospace; }',
+      '.sf-sha { font-family:Consolas,monospace; font-size:11px; opacity:.55; }',
+      '.sf-diff-box { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
+      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:14px 18px; margin-bottom:12px; }',
+      '.sf-diff-row { display:flex; gap:10px; padding:6px 0; border-bottom:1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.25));',
+      '  font-size:13px; flex-wrap:wrap; }',
+      '.sf-diff-row:last-child { border-bottom:none; }',
+      '.sf-diff-tag { font-family:Consolas,monospace; font-weight:700; color:#3b82f6; white-space:nowrap; }',
+      '.sf-stage-note { font-size:12px; opacity:.65; margin:8px 0; }',
+      '.sf-stage-entries { margin-top:10px; }',
+      '.sf-stage-entries .sf-entry { border-bottom:1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.2)); padding:5px 0; }',
+      '.sf-stage-entries .sf-entry:last-child { border-bottom:none; }',
+      '.sf-ev-ok { color:#059669; }',
+      '.sf-ev-warn { color:#d97706; }',
+      '.sf-ev-info { color:#3b82f6; }',
     ].join('\n');
 
     function SfIcon() {
@@ -215,46 +428,416 @@ window.__ModuleLoader__.load({
           h(FeedbackBox, { t: t, onAction: props.onAction, busy: props.busy })));
     }
 
-    function EngineeringView(props) {
-      const state = props.state;
+    // ================= 过程总览 · 图交互纯逻辑（语义 = src/adapters/dsh/graph-interaction.ts 规范实现，测试覆盖） =================
+
+    function buildAdjacency(nodeIds, edges) {
+      const adjacency = {};
+      for (const id of nodeIds) adjacency[id] = [];
+      for (const edge of edges) {
+        if (!adjacency[edge.from] || !adjacency[edge.to]) continue;
+        adjacency[edge.from].push({ other: edge.to, rel: edge.rel, dir: 'down', planned: edge.planned, ink: edge.ink });
+        adjacency[edge.to].push({ other: edge.from, rel: edge.rel, dir: 'up', planned: edge.planned, ink: edge.ink });
+      }
+      return adjacency;
+    }
+
+    // 一跳 + 可选同向级联（2 跳）：级联只沿同向延伸，交叉关联不点亮（v0.5 反馈④定稿）。
+    function hopSet(adjacency, root, cascade) {
+      const set = {};
+      set[root] = 0;
+      const firstLevel = [];
+      for (const item of adjacency[root] || []) {
+        if (!(item.other in set)) { set[item.other] = 1; firstLevel.push(item); }
+      }
+      if (!cascade) return set;
+      for (const item of firstLevel) {
+        for (const next of adjacency[item.other] || []) {
+          if (next.dir === item.dir && !(next.other in set)) set[next.other] = 2;
+        }
+      }
+      return set;
+    }
+
+    // 下级全量：传递下游闭包（v0.6 反馈⑤ desc-btn）。
+    function descClosure(adjacency, root) {
+      const set = {};
+      set[root] = 0;
+      let frontier = [root];
+      while (frontier.length > 0) {
+        const next = [];
+        for (const current of frontier) {
+          for (const item of adjacency[current] || []) {
+            if (item.dir === 'down' && !(item.other in set)) { set[item.other] = 1; next.push(item.other); }
+          }
+        }
+        frontier = next;
+      }
+      return set;
+    }
+
+    // ================= 过程总览五模块（CR-003/REQ-021~025；v0.6 定稿布局/交互） =================
+
+    function OvChip(props) {
+      return h('span', { className: 'sf-chip', 'data-kind': props.chip.kind || 'plain' }, props.chip.text);
+    }
+
+    function OvSmBar(props) {
+      const nodes = (props.strip && props.strip.nodes) || [];
+      const children = [];
+      nodes.forEach((node, index) => {
+        if (index > 0) children.push(h('div', { key: 'link-' + index, className: 'sf-sm-link' + (node.status === 'done' ? ' done' : '') }));
+        children.push(h('div', { key: node.state, className: 'sf-sm-node ' + node.status },
+          h('div', { className: 'sf-sm-dot' }, node.status === 'done' ? '✓' : node.status === 'current' ? '●' : ''),
+          h('div', { className: 'sf-sm-name' }, node.label),
+          h('div', { className: 'sf-sm-sub' }, node.note || ''),
+        ));
+      });
+      return h('div', { className: 'sf-sm' }, children);
+    }
+
+    // 模块⑤ 待办（REQ-025）：一级页面区块；分组聚合；点击单开详情（依据/来源/说明——v0.4 反馈①）。
+    function OvTodoBlock(props) {
       const t = props.t;
-      const items = state.workItems || [];
-      return h(React.Fragment, null,
-        h(Section, { key: 'wi', title: t('secWorkitems') },
-          items.length === 0 ? h('div', { className: 'sf-dim' }, t('none')) :
-            items.map(wi => h('div', { key: wi.workItemId, style: { marginBottom: 4 } },
-              h('div', { className: 'sf-row' },
-                h('b', null, wi.workItemId), ' ', h(Chip, null, wi.state),
-                ' ', h('span', { className: 'sf-dim' }, 'stage ', wi.currentStage || '-'),
-                ' ', h('span', { className: 'sf-dim' }, wi.riskLevel),
-                ' ', h('span', { className: 'sf-dim' }, 'rounds ', (wi.budgetUsed && wi.budgetUsed.rounds) || 0)),
-              h('div', { className: 'sf-row' },
-                Object.keys(wi.stageStates || {}).map(sid =>
-                  h(Chip, { key: sid }, sid + ':' + wi.stageStates[sid])))))),
-        h(Section, { key: 'gates', title: t('secGates') },
-          (state.gates || []).length === 0 ? h('div', { className: 'sf-dim' }, t('none')) :
-            state.gates.map(gate => h('div', { className: 'sf-row', key: gate.stageId },
-              gate.stageId, ' ', h(Chip, { ok: gate.passed }, gate.passed ? 'PASS' : 'FAIL'), ' ',
-              h('span', { className: 'sf-dim' }, (gate.items || []).map(item => item.id + ':' + item.status).join(' '))))),
-        h(Section, { key: 'runs', title: t('secRuns') },
-          (state.runs || []).length === 0 ? h('div', { className: 'sf-dim' }, t('none')) :
-            state.runs.slice(-8).map(run => h('div', { className: 'sf-row', key: run.runId },
-              h(Chip, { ok: run.result === 'passed', okFailed: run.result === 'failed' }, run.result), ' ',
-              run.runId, ' ', run.kind, ' ',
-              h('span', { className: 'sf-dim' }, (run.stageId || '') + ' ' + (run.startedAt || ''))))),
-        h(Section, { key: 'reviews', title: t('secReviews') },
-          (state.reviews || []).length === 0 ? h('div', { className: 'sf-dim' }, t('none')) :
-            state.reviews.map(op => h('div', { className: 'sf-row', key: op.opinionId },
-              h(Chip, null, op.severity), ' ', op.opinionId, ' ', op.stageId || '', ' ',
-              h('span', { className: 'sf-dim' }, op.status + ' ' + (op.artifactId || ''))))),
-        h(Section, { key: 'changes', title: t('secChanges') },
-          (state.changes || []).length === 0 ? h('div', { className: 'sf-dim' }, t('none')) :
-            state.changes.map(cr => h('div', { className: 'sf-row', key: cr.crId },
-              h(Chip, null, cr.riskLevel), ' ', cr.crId, ' ',
-              h('span', { className: 'sf-dim' }, cr.status + ' ' + (cr.title || ''))))),
-        h(Section, { key: 'gaps', title: t('secGaps') },
-          (state.gaps || []).length === 0 ? h('div', { className: 'sf-dim' }, t('none')) :
-            state.gaps.map((gap, index) => h('div', { className: 'sf-row sf-err', key: String(index) }, gap))));
+      const [openId, setOpenId] = React.useState(null);
+      const groups = (props.todos && props.todos.groups) || [];
+      const total = groups.reduce((sum, group) => sum + group.items.length, 0);
+      return h('div', { className: 'sf-card' },
+        h('div', { className: 'sf-todo-head' },
+          h('h2', null, t('ovTodoTitle'), h('span', { className: 'sf-lv1' }, t('ovTodoLv1'))),
+          h('span', { className: 'sf-dim' }, total === 0 ? t('ovNoTodos') : String(total)),
+        ),
+        groups.map(group => h('div', { className: 'sf-todo-group', key: group.group },
+          h('div', { className: 'sf-todo-group-head' }, group.group, h('span', { className: 'sf-todo-count' }, String(group.items.length))),
+          group.items.length === 0
+            ? h('div', { className: 'sf-todo-empty' }, t('none'))
+            : group.items.map(item => h('div', { key: item.id },
+              h('div', {
+                className: 'sf-todo-item ' + (item.kind || 'plain') + (openId === item.id ? ' open' : ''),
+                onClick: () => setOpenId(openId === item.id ? null : item.id),
+              },
+                h('span', { className: 'sf-todo-dot' }),
+                h('span', null, item.title),
+              ),
+              h('div', { className: 'sf-todo-detail' + (openId === item.id ? ' open' : '') },
+                item.basis ? h('div', null, t('ovDetailBasis') + '：', item.basis) : null,
+                h('div', null, t('ovDetailSource') + '：', item.source),
+                h('div', null, item.note),
+              ),
+            )),
+        )),
+      );
+    }
+
+    // 模块① 阶段产物（REQ-021）：五卡全量 + 卡内条目详情预览（竖轴限高 5 卡 214px + 详情框同高框内滚动——v0.5 反馈④⑤；Esc/外点关闭——v0.3）。
+    function OvArtifacts(props) {
+      const t = props.t;
+      const list = props.cards || [];
+      const [open, setOpen] = React.useState({});
+      React.useEffect(() => {
+        const onKey = (event) => { if (event.key === 'Escape') setOpen({}); };
+        const onDown = (event) => {
+          const target = event.target;
+          if (target && target.closest && (target.closest('.sf-art-detail') || target.closest('.sf-art-row'))) return;
+          setOpen({});
+        };
+        document.addEventListener('keydown', onKey);
+        document.addEventListener('mousedown', onDown);
+        return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown); };
+      }, []);
+      return h('div', { className: 'sf-art-grid' },
+        list.map(card => {
+          const items = card.items || [];
+          const openCode = open[card.stageId] || null;
+          const selIndex = items.findIndex(item => item.code === openCode);
+          return h('div', { className: 'sf-art-card', key: card.stageId },
+            h('div', { className: 'sf-art-head' },
+              h('span', { className: 'sf-art-stage' }, card.stageId),
+              h('span', { className: 'sf-art-name' }, card.name),
+              h('span', { className: 'sf-st sf-st-' + card.statusKind }, card.status),
+            ),
+            h('ul', { className: 'sf-brief' }, (card.brief || []).map((line, i) => h('li', { key: i }, line))),
+            h('div', { className: 'sf-art-items-label' }, card.itemsLabel || t('ovClickItem')),
+            items.length === 0
+              ? h('div', { className: 'sf-art-empty' }, t('ovUngenerated'), '——', card.note || '')
+              : h('div', { className: 'sf-art-items' },
+                items.map(item => h('div', {
+                  key: item.code,
+                  className: 'sf-art-row' + (openCode === item.code ? ' sel' : ''),
+                  onClick: () => setOpen(Object.assign({}, open, { [card.stageId]: openCode === item.code ? null : item.code })),
+                },
+                  h('span', { className: 'sf-art-code' }, item.code),
+                  h('span', { className: 'sf-art-nm' }, item.name),
+                  item.group ? h('span', { className: 'sf-art-grp' }, item.group) : null,
+                )),
+              ),
+            openCode && selIndex >= 0 ? h('div', { className: 'sf-art-detail' },
+              h('div', { className: 'sf-art-rail' },
+                items.map(item => h('div', {
+                  key: item.code,
+                  className: 'sf-art-row' + (openCode === item.code ? ' sel' : ''),
+                  onClick: () => setOpen(Object.assign({}, open, { [card.stageId]: item.code })),
+                },
+                  h('span', { className: 'sf-art-code' }, item.code),
+                  h('span', { className: 'sf-art-nm' }, item.name),
+                )),
+              ),
+              h('div', { className: 'sf-art-body' },
+                h('h4', null, items[selIndex].code + ' ' + items[selIndex].name),
+                h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, '内容'), h('span', { className: 'sf-ev' }, items[selIndex].text)),
+                h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, t('ovDetailSource')), h('span', { className: 'sf-ev sf-sha' }, items[selIndex].src)),
+                h('div', { className: 'sf-art-src' }, t('ovCloseHint')),
+              ),
+            ) : null,
+            card.note && items.length > 0 ? h('div', { className: 'sf-art-note' }, card.note) : null,
+            h('div', { className: 'sf-art-src' }, t('ovSrcPrefix') + ': ' + (card.src || '—')),
+          );
+        }),
+      );
+    }
+
+    // 模块② 追溯图（REQ-022）：手写 SVG 零依赖渲染；详情卡置于图上方（v0.4 反馈③）；
+    // 点击节点→一跳高亮（级联复选框=同向 2 跳；下级全量=传递下游闭包——v0.6 反馈⑤）；基线纳入边淡线、选中点亮。
+    function OvTrace(props) {
+      const t = props.t;
+      const trace = props.trace || {};
+      const nodes = trace.nodes || [];
+      const edges = trace.edges || [];
+      const [selected, setSelected] = React.useState(null);
+      const [cascade, setCascade] = React.useState(false);
+      const [descMode, setDescMode] = React.useState(false);
+      const nodeById = React.useMemo(() => {
+        const map = {};
+        for (const node of nodes) map[node.id] = node;
+        return map;
+      }, [nodes]);
+      const adjacency = React.useMemo(() => buildAdjacency(nodes.map(node => node.id), edges), [nodes, edges]);
+      const highlight = React.useMemo(() => {
+        if (!selected) return null;
+        return descMode ? descClosure(adjacency, selected) : hopSet(adjacency, selected, cascade);
+      }, [selected, adjacency, cascade, descMode]);
+      const edgeState = React.useMemo(() => {
+        const hl = new Set();
+        const dim = new Set();
+        if (highlight && selected) {
+          edges.forEach((edge, index) => {
+            const incident = edge.from === selected || edge.to === selected;
+            const inSet = highlight[edge.from] !== undefined && highlight[edge.to] !== undefined;
+            if (incident || inSet) hl.add(index); else dim.add(index);
+          });
+        }
+        return { hl, dim };
+      }, [edges, highlight, selected]);
+
+      if (nodes.length === 0) {
+        return h('div', { className: 'sf-trace-canvas' }, h('div', { className: 'sf-art-empty' }, t('ovTraceEmpty')));
+      }
+
+      const selNode = selected ? nodeById[selected] : null;
+      const relItems = selected ? (adjacency[selected] || []) : [];
+
+      return h('div', null,
+        h('div', { className: 'sf-trace-detail' },
+          selNode ? h('div', null,
+            h('div', { className: 'sf-td-head' },
+              h('span', { className: 'sf-td-id' }, selNode.label),
+              selNode.status ? h('span', { className: 'sf-td-status' }, selNode.status) : null,
+            ),
+            h('div', { className: 'sf-td-desc' }, selNode.desc || ''),
+            h('div', { className: 'sf-td-src' }, t('ovSrcPrefix') + ': ' + (selNode.src || '—')),
+            relItems.length > 0 ? h('div', { className: 'sf-rel-chips' },
+              relItems.map((item, index) => h('button', {
+                key: index,
+                className: 'sf-rel-chip',
+                onClick: () => setSelected(item.other),
+              },
+                h('em', null, item.dir === 'up' ? '上游' : '下游'), item.rel, ' · ', (nodeById[item.other] ? nodeById[item.other].label : item.other),
+              ))
+            ) : null,
+          ) : h('div', { className: 'sf-td-desc' },
+            '共 ', (trace.counts || {}).nodes, ' ', t('ovNodesSuffix'), '、', (trace.counts || {}).edges, ' ', t('ovEdgesSuffix'), '。', t('ovTraceHint'),
+          ),
+        ),
+        h('div', { className: 'sf-trace-canvas' },
+          h('div', { className: 'sf-trace-tools' },
+            h('label', null,
+              h('input', { type: 'checkbox', checked: cascade, onChange: (event) => setCascade(event.target.checked) }),
+              t('ovCascade'),
+            ),
+            h('button', {
+              className: 'sf-btn' + (descMode ? ' active' : ''),
+              onClick: () => { setDescMode(!descMode); setSelected(null); },
+            }, t('ovDescBtn')),
+            h('button', { className: 'sf-btn', onClick: () => { setSelected(null); setDescMode(false); } }, t('ovReset')),
+          ),
+          h('div', { className: 'sf-legend' },
+            Object.entries(trace.nodeTypes || {}).map(entry =>
+              h('span', { key: entry[0] }, h('i', { style: { background: entry[1].color } }), entry[1].name)),
+          ),
+          h('svg', { viewBox: '0 0 ' + trace.viewBox.width + ' ' + trace.viewBox.height },
+            h('g', null, (trace.columns || []).map(column =>
+              h('text', { key: column.label, className: 'sf-g-col', x: column.x, y: 30 }, column.label))),
+            h('g', null, edges.map((edge, index) => {
+              const from = nodeById[edge.from];
+              const to = nodeById[edge.to];
+              if (!from || !to) return null;
+              const cls = ['sf-g-edge'];
+              if (edge.planned) cls.push('planned');
+              if (edge.ink) cls.push('bl-ink');
+              if (edgeState.hl.has(index)) cls.push('hl');
+              if (edgeState.dim.has(index)) cls.push('sf-g-dim');
+              return h('path', {
+                key: index,
+                className: cls.join(' '),
+                d: 'M' + from.x + ',' + from.y + ' C' + (from.x + 110) + ',' + from.y + ' ' + (to.x - 110) + ',' + to.y + ' ' + to.x + ',' + to.y,
+              });
+            })),
+            h('g', null, nodes.map(node => {
+              const cls = ['sf-g-node'];
+              if (node.major) cls.push('major');
+              if (highlight && highlight[node.id] === undefined) cls.push('sf-g-dim');
+              return h('g', {
+                key: node.id,
+                className: cls.join(' '),
+                onClick: () => { setSelected(selected === node.id ? null : node.id); setDescMode(false); },
+              },
+                h('circle', {
+                  className: 'core', cx: node.x, cy: node.y, r: node.r,
+                  fill: (trace.nodeTypes[node.type] || {}).color || '#64748b',
+                  stroke: node.major ? 'rgba(128,128,128,.5)' : 'none',
+                  strokeWidth: node.major ? 2 : 0,
+                }),
+                h('text', { x: node.x + node.r + 6, y: node.y + 4 }, node.label),
+                h('title', null, node.label + '——' + (node.desc || '') + (node.status ? '（' + node.status + '）' : '') + '；' + (node.src || '')),
+              );
+            })),
+          ),
+        ),
+        h('div', { className: 'sf-trace-hint' }, '数据源：', trace.source || '进程文件派生 ∪ TraceService'),
+      );
+    }
+
+    // 模块③ 基线（REQ-023）：版本轴（默认当前基线——v0.2 反馈①）+ 纳入清单 + 相邻差异；只读。
+    function OvBaselines(props) {
+      const t = props.t;
+      const baselines = props.baselines || {};
+      const records = baselines.records || [];
+      const [activeId, setActiveId] = React.useState(null);
+      const currentId = baselines.current;
+      const active = records.find(record => record.id === (activeId || currentId)) || records[records.length - 1] || null;
+      if (records.length === 0) return h('div', { className: 'sf-art-empty' }, t('none'));
+      return h('div', null,
+        h('div', { className: 'sf-diff-box' },
+          (baselines.diffs || []).map((diff, index) => h('div', { className: 'sf-diff-row', key: index },
+            h('span', { className: 'sf-diff-tag' }, diff.tag), h('span', null, diff.text))),
+          h('div', { className: 'sf-diff-row' },
+            h('span', { className: 'sf-diff-tag' }, t('ovBaselineCurrent') + '：' + currentId),
+            h('span', null, '· ', t('ovViewing') + '：', active ? active.id : '—'),
+          ),
+        ),
+        h('div', { className: 'sf-bl-wrap' },
+          h('div', { className: 'sf-bl-axis' },
+            records.map(record => h('button', {
+              key: record.id,
+              className: 'sf-bl-axis-node' + (record.id === currentId ? ' current' : '') + (record.id === (activeId || currentId) ? ' active' : ''),
+              onClick: () => setActiveId(record.id),
+            },
+              h('span', { className: 'sf-bl-dot' }),
+              h('span', { className: 'sf-bl-ver' }, record.id),
+              h('span', { className: 'sf-bl-date' }, String(record.created || '').slice(5, 16).replace('T', ' ')),
+            )),
+          ),
+          active ? h('div', { className: 'sf-bl-content' },
+            h('div', { className: 'sf-bl-head' },
+              h('span', { className: 'sf-bl-id' }, active.id),
+              h('span', { className: 'sf-chip', 'data-kind': active.stateKind === 'current' ? 'state' : 'plain' }, active.state),
+            ),
+            h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, '类型'), h('span', { className: 'sf-ev' }, active.type)),
+            h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, '创建'), h('span', { className: 'sf-ev' }, active.created + ' · ' + active.creator)),
+            h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, '确认依据'), h('span', { className: 'sf-ev' }, active.basis)),
+            h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, '纳入版本'),
+              h('span', { className: 'sf-ev' },
+                (active.included || []).map((ref, index) => h('span', { key: index },
+                  index > 0 ? ' · ' : '', ref.artifactId + ' ' + ref.version,
+                  ref.sha256 ? h('span', { className: 'sf-sha' }, ' sha256:' + ref.sha256) : null,
+                ))),
+            ),
+            (active.related || []).length > 0
+              ? h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, '关联冻结'),
+                h('span', { className: 'sf-ev sf-ev-ok' }, active.related.join('；')))
+              : null,
+            h('div', { className: 'sf-entry' }, h('span', { className: 'sf-el' }, 'tag 锚定'), h('span', { className: 'sf-ev sf-ev-warn' }, active.tag)),
+            h('div', { className: 'sf-art-src' }, t('ovSrcPrefix') + ': ' + (baselines.src || '—')),
+          ) : null,
+        ),
+      );
+    }
+
+    // 模块④ 当前阶段（REQ-024）：状态机横条 + 阶段词条 + 来源；阶段迁移后随数据轮询自动更新。
+    function OvStage(props) {
+      const t = props.t;
+      const detail = props.detail;
+      if (!detail) return null;
+      return h('div', { className: 'sf-card' },
+        h('div', { className: 'sf-subtitle', style: { marginBottom: 10 } }, t('ovStageLabel')),
+        props.strip ? h(OvSmBar, { strip: props.strip }) : null,
+        h('div', { className: 'sf-stage-note' }, props.strip ? props.strip.summary : ''),
+        h('div', { className: 'sf-stage-entries' },
+          (detail.entries || []).map((entry, index) => h('div', { className: 'sf-entry', key: index },
+            h('span', { className: 'sf-el' }, entry.label),
+            h('span', { className: 'sf-ev sf-ev-' + (entry.kind || 'plain') }, entry.value),
+          )),
+        ),
+        h('div', { className: 'sf-art-src' }, t('ovSrcPrefix') + ': ' + (detail.src || '—')),
+      );
+    }
+
+    function ProcessOverview(props) {
+      const t = props.t;
+      const [tab, setTab] = React.useState('artifacts');
+      if (props.error) {
+        return h('div', { className: 'sf-dim' },
+          t('ovError'), props.error === 'NO_ROUTE' ? t('ovNoOverview') : String(props.error));
+      }
+      if (!props.overview) {
+        return h('div', { className: 'sf-dim' }, t('ovLoading'));
+      }
+      const overview = props.overview;
+      const tabs = [
+        { id: 'artifacts', label: t('modArtifacts') },
+        { id: 'trace', label: t('modTrace') },
+        { id: 'baselines', label: t('modBaselines') },
+        { id: 'stage', label: t('modStage') },
+      ];
+      return h('div', { className: 'sf-ov' },
+        h('div', { className: 'sf-card sf-topbar' },
+          h('div', { className: 'sf-brand' },
+            h('div', { className: 'sf-logo' }, 'SF'),
+            h('div', null,
+              h('div', { className: 'sf-title-lg' }, overview.topbar.title),
+              h('div', { className: 'sf-subtitle' }, overview.topbar.subtitle),
+            ),
+          ),
+          h('div', { className: 'sf-chips' },
+            (overview.topbar.chips || []).map((chip, index) => h(OvChip, { key: index, chip: chip })),
+          ),
+        ),
+        h('div', { className: 'sf-card' },
+          h('div', { className: 'sf-subtitle', style: { marginBottom: 10 } }, t('ovStageLabel')),
+          h(OvSmBar, { strip: overview.stageStrip }),
+        ),
+        h(OvTodoBlock, { todos: overview.todos, t: t }),
+        h('div', { className: 'sf-tabs' },
+          tabs.map(item => h('button', {
+            key: item.id,
+            className: 'sf-tab' + (tab === item.id ? ' active' : ''),
+            onClick: () => setTab(item.id),
+          }, item.label)),
+        ),
+        tab === 'artifacts' ? h(OvArtifacts, { cards: overview.artifacts, t: t }) : null,
+        tab === 'trace' ? h(OvTrace, { trace: overview.trace, t: t }) : null,
+        tab === 'baselines' ? h(OvBaselines, { baselines: overview.baselines, t: t }) : null,
+        tab === 'stage' ? h(OvStage, { detail: overview.stageDetail, strip: overview.stageStrip, t: t }) : null,
+      );
     }
 
     function Panel() {
@@ -262,6 +845,8 @@ window.__ModuleLoader__.load({
       const [view, setView] = React.useState('requester');
       const [error, setError] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
+      const [overview, setOverview] = React.useState(null);
+      const [overviewError, setOverviewError] = React.useState(null);
       React.useEffect(() => {
         let stopped = false;
         const load = async () => {
@@ -276,6 +861,22 @@ window.__ModuleLoader__.load({
         const timer = setInterval(load, 5000);
         return () => { stopped = true; clearInterval(timer); };
       }, []);
+      // 过程总览数据（CR-003）：仅在工程视图激活时轮询 /sf/overview（Host 只读聚合）。
+      React.useEffect(() => {
+        if (view !== 'engineering') return undefined;
+        let stopped = false;
+        const loadOverview = async () => {
+          try {
+            const next = await fetchOverview();
+            if (!stopped) { setOverview(next); setOverviewError(null); }
+          } catch (err) {
+            if (!stopped) setOverviewError(String(err && err.message ? err.message : err));
+          }
+        };
+        loadOverview();
+        const timer = setInterval(loadOverview, 5000);
+        return () => { stopped = true; clearInterval(timer); };
+      }, [view]);
       const translate = React.useCallback(key => {
         const lang = typeof navigator !== 'undefined' && navigator.language && navigator.language.startsWith('zh') ? 'zh' : 'en';
         const table = DICT[lang] || DICT.zh;
@@ -311,7 +912,7 @@ window.__ModuleLoader__.load({
           state.initialized === false ? h('div', { className: 'sf-dim' }, t('notInitialized')) :
             view === 'requester'
               ? h(RequesterView, { state: state, t: t, onAction: onAction, busy: busy })
-              : h(EngineeringView, { state: state, t: t }));
+              : h(ProcessOverview, { overview: overview, error: overviewError, t: t }));
     }
 
     return {

@@ -1,10 +1,12 @@
 /**
  * sf-adapters-dsh · Host 路由（/sf 前缀，auth required——melete 已验证的本地 bundle 模式）：
  * GET /sf/state：会话投影（纯 JSON + stateVersion，供 Client 面板只读）；
+ * GET /sf/overview：过程总览只读聚合（CR-003/REQ-021~025；设计 v1.1 §3.5 宿主只读路由——进程文件读取，写路径不变）；
  * POST /sf/action：用户动作（与 Agent 工具族共享同一领域服务——一操作两调用方，逻辑只实现一次）。
  */
 import type { DshWebRequest, DshWebResponse } from './context.js';
 import type { SfRuntime } from '../../runtime.js';
+import { buildOverview } from './overview.js';
 
 let stateVersion = 0;
 
@@ -44,13 +46,10 @@ export function requestRejection(peer?: { principal?: { kind?: string } }): numb
   return peer.principal?.kind === 'owner' ? 0 : 403;
 }
 
-export async function handleStateRoute(runtime: SfRuntime, res: DshWebResponse): Promise<void> {
-  const meta = await runtime.storage.readJson<Record<string, unknown>>('sf.json');
-  const workItems = runtime.engine.listWorkItems();
+/** 待用户决定的人工节点聚合（state 投影与 overview 待办模块共用）。 */
+async function collectPendingHumanNodes(runtime: SfRuntime): Promise<Array<{ stageId: string; node: string; description: string; kind: 'confirm' }>> {
   const pendingHumanNodes: Array<{ stageId: string; node: string; description: string; kind: 'confirm' }> = [];
-  const gates: Array<{ stageId: string; passed: boolean; items: Array<{ id: string; status: string }> }> = [];
-  const runs: Array<Record<string, unknown>> = [];
-  for (const workItem of workItems) {
+  for (const workItem of runtime.engine.listWorkItems()) {
     for (const stage of runtime.model.stages) {
       const state = workItem.stageStates[stage.stageId];
       if (state === 'confirmed' || state === 'baselined' || state === 'merged') continue;
@@ -62,6 +61,21 @@ export async function handleStateRoute(runtime: SfRuntime, res: DshWebResponse):
           pendingHumanNodes.push({ stageId: stage.stageId, node: node.node, description: node.description, kind: 'confirm' });
         }
       }
+    }
+  }
+  return pendingHumanNodes;
+}
+
+export async function handleStateRoute(runtime: SfRuntime, res: DshWebResponse): Promise<void> {
+  const meta = await runtime.storage.readJson<Record<string, unknown>>('sf.json');
+  const workItems = runtime.engine.listWorkItems();
+  const pendingHumanNodes = await collectPendingHumanNodes(runtime);
+  const gates: Array<{ stageId: string; passed: boolean; items: Array<{ id: string; status: string }> }> = [];
+  const runs: Array<Record<string, unknown>> = [];
+  for (const workItem of workItems) {
+    for (const stage of runtime.model.stages) {
+      const state = workItem.stageStates[stage.stageId];
+      if (state === 'confirmed' || state === 'baselined' || state === 'merged') continue;
       const { runs: stageRuns } = await runtime.engine.stageRunsAndEvidence(workItem.workItemId, stage.stageId);
       for (const run of stageRuns) {
         runs.push({
@@ -120,6 +134,36 @@ export async function handleStateRoute(runtime: SfRuntime, res: DshWebResponse):
     exportables,
     gaps: probe?.gaps ?? ['环境探测未执行（state 路由不强制探测；见 sf_project status）'],
   });
+}
+
+/**
+ * GET /sf/overview：过程总览只读聚合（CR-003 五模块数据路径，设计 v1.1 §3.5）。
+ * 只读：进程文件读取 + TraceService 既有查询；无写副作用（REQ-016 写路径不变）。
+ */
+export async function handleOverviewRoute(runtime: SfRuntime, res: DshWebResponse): Promise<void> {
+  try {
+    const workItems = runtime.engine.listWorkItems();
+    const pendingHumanNodes = await collectPendingHumanNodes(runtime);
+    const traceLinks = await runtime.traces.query().catch(() => []);
+    const opinions = await runtime.reviews.listOpinions().catch(() => []);
+    const overview = await buildOverview({
+      storage: runtime.storage,
+      workItems,
+      model: runtime.model,
+      pendingHumanNodes: pendingHumanNodes.map(node => ({ stageId: node.stageId, node: node.node, description: node.description })),
+      traceLinks,
+      openOpinions: opinions
+        .filter(opinion => opinion.status === 'open')
+        .map(opinion => ({
+          opinionId: opinion.opinionId, stageId: opinion.stageId, artifactId: opinion.artifactId,
+          severity: opinion.severity, title: opinion.content.slice(0, 60),
+        })),
+      stateVersion,
+    });
+    json(res, 200, overview);
+  } catch (err) {
+    json(res, 500, { ok: false, error: 'internal', message: String(err) });
+  }
 }
 
 export async function handleActionRoute(runtime: SfRuntime, body: Record<string, unknown>, res: DshWebResponse): Promise<void> {
@@ -221,6 +265,10 @@ export async function handleRequest(
   const method = req.method ?? 'GET';
   if (method === 'GET' && path === '/state') {
     await handleStateRoute(runtime, res);
+    return;
+  }
+  if (method === 'GET' && path === '/overview') {
+    await handleOverviewRoute(runtime, res);
     return;
   }
   if (method === 'POST' && path === '/action') {

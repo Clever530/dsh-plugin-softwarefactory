@@ -1,6 +1,6 @@
 {
   "checklistId": "waterfall-5-regression",
-  "source": "设计说明 WI-001 v1.0 §5（冻结）",
+  "source": "设计说明 WI-001 v1.1 §5（冻结；CR-003 后同步 RC-019~022）",
   "items": [
     { "rcId": "RC-001", "corresponds": ["SC-001", "REQ-001"], "item": "一句话需求→要素抽取→需求卡/场景生成→确认门禁→进入 S02", "verify": "sf_workitem/sf_stage 调用 + 面板确认 + audit.log" },
     { "rcId": "RC-002", "corresponds": ["SC-002", "REQ-011"], "item": "worktree 隔离：工作项分支修改不触主分支与未提交内容", "verify": "前后 git status / worktree 列表对比（前提 E1）" },
@@ -19,6 +19,10 @@
     { "rcId": "RC-015", "corresponds": ["REQ-005"], "item": "需求→代码→证据双向追溯查询；漂移告警可触发", "verify": "追溯图查询 + 手改代码模拟" },
     { "rcId": "RC-016", "corresponds": ["REQ-018", "SC-005", "PR-001"], "item": "环境探测检测顺序规则：GitHub→优先 GitHub Desktop→再 git 程序；非 GitHub→直接本地 git；缺失→如实标记", "verify": "探测脚本真实执行 + 分支断言测试" },
     { "rcId": "RC-017", "corresponds": ["REQ-019", "SC-010", "CR-001"], "item": "JSON→MD 导出选项：四类记录可导出且内容与源一致；未导出不产生文件；导出留审计痕迹", "verify": "导出断言测试 + 文件系统检查 + audit.log 核对" },
-    { "rcId": "RC-018", "corresponds": ["REQ-020", "SC-011", "CR-002"], "item": "体验版变更流程：PreviewChange 记录完整性；触及场景的变更升级 CR；试用中替换须用户知悉；旧版保留供对比", "verify": "PreviewChange 断言测试 + 升级路径测试 + audit.log 核对" }
+    { "rcId": "RC-018", "corresponds": ["REQ-020", "SC-011", "CR-002"], "item": "体验版变更流程：PreviewChange 记录完整性；触及场景的变更升级 CR；试用中替换须用户知悉；旧版保留供对比", "verify": "PreviewChange 断言测试 + 升级路径测试 + audit.log 核对" },
+    { "rcId": "RC-019", "corresponds": ["REQ-021", "SC-012", "CR-003"], "item": "过程总览阶段产物模块：五阶段简述+具体内容与工程文件一致；未生成阶段显示「未生成」；来源文件标注可溯源", "verify": "面板显示检查 + 文件内容抽查比对 + audit.log" },
+    { "rcId": "RC-020", "corresponds": ["REQ-022", "SC-013", "CR-003"], "item": "追溯图：点击节点高亮上下游关联并可级联展开；图数据与 TraceService 双向查询一致；零依赖渲染（无新增 npm 包）", "verify": "面板交互测试 + TraceService 查询比对 + 依赖扫描（G-RC009）" },
+    { "rcId": "RC-021", "corresponds": ["REQ-023", "SC-014", "CR-003"], "item": "基线模块：基线清单/纳入产物版本/确认依据/tag 锚定状态/与当前版本差异与基线文件一致；只读", "verify": "基线文件比对 + 面板检查" },
+    { "rcId": "RC-022", "corresponds": ["REQ-024", "REQ-025", "SC-015", "SC-016", "CR-003"], "item": "当前阶段与待办：状态机位置/门禁状态与 workitem 文件一致且迁移后更新；待办聚合完整（待决定/CR/待复查/缺口/反馈）且点击可定位", "verify": "文件比对 + 阶段迁移复查 + 面板检查" }
   ]
 }
