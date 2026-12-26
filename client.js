@@ -690,15 +690,31 @@ window.__ModuleLoader__.load({
         if (!wsId) throw new Error('工作区登记未返回 workspaceId');
         return wsId;
       };
-      const reportNav = async (navigate, okText) => {
-        try {
+      // 导航竞态容错（用户报告 2026-12-26 缺陷）：openWorkspace/connectBlank 经一元 RPC 创建会话，
+      // 随后 replaceMain→retain 依赖客户端会话列表流——两流到达先后无保证（DSH ui-workspace README
+      // 「已知限制」在案）。此处抛错会使整次导航判失败：会话已创建却不被打开、面板亦不重开
+      // （用户观察到的「新建工作区但无新会话/面板不打开」）。等流 settle 后重试一次：connectBlank
+      // 的 blank 查找会命中首试已创建的空白会话（createInWorkspace 复用，不重复创建）。
+      const reportNav = async (navigate, okText, detail) => {
+        const attempt = async () => {
           await navigate();
           setNavMsg({ text: okText, ok: true });
+        };
+        try {
+          await attempt();
           return true;
         } catch (err) {
-          console.warn('sf: workspace navigation failed:', err);
-          setNavMsg({ text: t('wsNavFail') + String(err && err.message ? err.message : err), ok: false });
-          return false;
+          console.warn('sf: workspace navigation failed, retrying once after settle:', err);
+          await new Promise(resolve => window.setTimeout(resolve, 500));
+          try {
+            await attempt();
+            return true;
+          } catch (err2) {
+            console.warn('sf: workspace navigation failed:', err2);
+            const context = detail ? `（${detail}）` : '';
+            setNavMsg({ text: t('wsNavFail') + context + String(err2 && err2.message ? err2.message : err2), ok: false });
+            return false;
+          }
         }
       };
 
@@ -752,8 +768,9 @@ window.__ModuleLoader__.load({
             const wsId = await ensureProjectWorkspace(rootPath);
             // 新工作区无既有会话 → openWorkspace 经 connectBlank 创建新会话并导航（生成工作区+新对话一步到位）。
             await dshCtx.uiWorkspace.openWorkspace(wsId);
-          }, created ? t('wsNavCreated') : t('wsNavAssociated'));
-          if (ok) openRequester();
+          }, created ? t('wsNavCreated') : t('wsNavAssociated'), `项目 ${name} → ${rootPath}`);
+          // 成功与失败都回 SF 面板：失败时 navMsg 错误（含 rootPath）在面板内可见，便于定位。
+          openRequester();
         } else {
           setNavMsg({ text: String((result && result.message) || 'create failed'), ok: false });
         }
@@ -771,8 +788,8 @@ window.__ModuleLoader__.load({
           const ok = await reportNav(async () => {
             const wsId = await ensureProjectWorkspace(rootPath);
             await dshCtx.uiWorkspace.openWorkspace(wsId);
-          }, t('wsNavJumped'));
-          if (ok) openRequester();
+          }, t('wsNavJumped'), `项目 ${result.project.name} → ${rootPath}`);
+          openRequester();
         } else {
           setNavMsg({ text: String((result && result.message) || 'select failed'), ok: false });
         }
@@ -790,8 +807,8 @@ window.__ModuleLoader__.load({
           const wsId = await ensureProjectWorkspace(rootPath);
           const sessionId = await dshCtx.uiWorkspace.connectWorkspace(wsId);
           dshCtx.uiWorkspace.openSession(sessionId);
-        }, okText);
-        if (ok) openRequester();
+        }, okText, `项目 → ${rootPath}`);
+        openRequester();
       };
       const onChangeNew = () => jumpToWorkspaceDialogue(t('wsNavChange'));
       const onDialogueAction = () => jumpToWorkspaceDialogue(t('wsNavDialogue'));
