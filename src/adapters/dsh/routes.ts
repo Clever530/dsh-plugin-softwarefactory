@@ -195,15 +195,15 @@ export async function handleOverviewRoute(runtime: SfRuntime, res: DshWebRespons
 /**
  * GET /sf/workspace：需求提出者工作区只读聚合（CR-004/REQ-026~036，设计 §3.7；预览 v0.2）。
  * 项目列表 + 六模块生命周期 + 显示顺序 + 资料权限矩阵 + 变更域。只读（REQ-016 写路径不变）。
- * 项目列表=全局登记表（主工程根 process/projects.json），跨工作区一致（用户指令 2026-12-26 缺陷修复 3）：
- * 不再合成「当前项目」派生条目——下拉仅列登记表项目，无项目时为空列表。
+ * 项目列表=注册表联合视图（当前根+直接父根注册表，近者优先去重；缺陷①修复 conv:2026-12-27T12:35，扫描限一层），跨工作区一致：
+ * 子项目工作区亦可见祖先登记项目（修复「进去之后无法看到项目」）；无项目时为空列表。
  * @param runtime - 当前激活项目运行时（?project= 解析；模块/变更数据源）。
  * @param primary - 主工程运行时（登记表来源；缺省回退 runtime）。
  */
 export async function handleWorkspaceRoute(runtime: SfRuntime, res: DshWebResponse, primary?: SfRuntime): Promise<void> {
   try {
     const workItems = runtime.engine.listWorkItems();
-    const registryProjects = await (primary ?? runtime).projects.list();
+    const registryProjects = await (primary ?? runtime).projects.listUnion();
     const projects: ProjectRecord[] = [...registryProjects];
     // 变更域：显式设置优先；未设置时自动识别（deriveDomainsFromTargets——用户指令 2026-12-26：
     // 读取变更单自动识别变更域排序，无需人工勾选）。
