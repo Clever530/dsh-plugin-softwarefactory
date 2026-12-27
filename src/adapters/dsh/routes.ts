@@ -6,11 +6,12 @@
  */
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import type { DshWebRequest, DshWebResponse } from './context.js';
+import type { DshWebRequest, DshWebResponse, SfSessionAccess } from './context.js';
 import type { SfRuntime } from '../../runtime.js';
 import type { ProjectRecord } from '../../domain/project-registry.js';
 import { buildOverview } from './overview.js';
 import { buildWorkspaceData, deriveDomainsFromTargets, type WorkspaceChangeInfo } from './workspace.js';
+import { handleDispatchStage } from './dispatch.js';
 import { isArtifactDocument, renderDocumentMarkdown } from '../../domain/artifact-document.js';
 import { AUDIT_ACTIONS } from '../../core/storage-interface.js';
 
@@ -262,12 +263,52 @@ export async function handleArtifactRoute(runtime: SfRuntime, url: URL, res: Dsh
   }
 }
 
-export async function handleActionRoute(runtime: SfRuntime, body: Record<string, unknown>, res: DshWebResponse): Promise<void> {
+/** POST /sf/action 依赖注入面（host.ts 闭包接线；缺省动作不消费）。 */
+export interface ActionRouteDeps {
+  /** 会话读取（dispatch-stage 对话打包；缺失则降级——要素池+澄清+产物）。 */
+  sessionAccess?: SfSessionAccess;
+  /** 项目感知运行时解析（dispatch-stage projectId；与 GET ?project= 同语义）。 */
+  resolveProjectRuntime?: (projectId: string) => Promise<SfRuntime | null>;
+}
+
+export async function handleActionRoute(
+  runtime: SfRuntime,
+  body: Record<string, unknown>,
+  res: DshWebResponse,
+  deps?: ActionRouteDeps,
+): Promise<void> {
   const action = typeof body.action === 'string' ? body.action : '';
   try {
     if (action === 'refresh') {
       stateVersion += 1;
       json(res, 200, { ok: true, stateVersion });
+      return;
+    }
+    if (action === 'dispatch-stage') {
+      // 阶段按钮派发（dogfooding 修复 2）：读当前会话对话→按按钮打包落盘 dialogue/→返回新会话播种 prompt。
+      // 打包 spec（用户确认 2026-12-27）：S01 原文 JSON；S02/CR 归纳 MD（要素池+澄清+产物组装）；S03/S04/S05 只引用产物。
+      const projectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : undefined;
+      let target = runtime;
+      if (projectId) {
+        const resolved = deps?.resolveProjectRuntime
+          ? await deps.resolveProjectRuntime(projectId).catch(() => null)
+          : null;
+        if (!resolved) {
+          json(res, 404, { ok: false, error: 'unknown-project', message: `未登记或不可用的项目：${projectId}` });
+          return;
+        }
+        target = resolved;
+      }
+      const result = await handleDispatchStage(
+        target,
+        {
+          stageId: typeof body.stageId === 'string' ? body.stageId : '',
+          workItemId: typeof body.workItemId === 'string' ? body.workItemId : undefined,
+          projectId,
+        },
+        { sessionAccess: deps?.sessionAccess },
+      );
+      json(res, result.ok ? 200 : 400, result);
       return;
     }
     if (action === 'export-markdown') {
@@ -401,6 +442,7 @@ export async function handleRequest(
   res: DshWebResponse,
   peer?: { principal?: { kind?: string } },
   resolveProjectRuntime?: (projectId: string) => Promise<SfRuntime | null>,
+  sessionAccess?: SfSessionAccess,
 ): Promise<void> {
   const rejection = requestRejection(peer);
   if (rejection !== 0) {
@@ -450,7 +492,7 @@ export async function handleRequest(
   }
   if (method === 'POST' && path === '/action') {
     const body = await readBody(req);
-    await handleActionRoute(runtime, body, res);
+    await handleActionRoute(runtime, body, res, { sessionAccess, resolveProjectRuntime });
     return;
   }
   json(res, 404, { ok: false, error: 'not-found', message: `${method} ${path}` });

@@ -11,6 +11,7 @@ import type { JsonValue } from '../../core/types.js';
 import { SfError } from '../../core/errors.js';
 import { AUDIT_ACTIONS } from '../../core/storage-interface.js';
 import { PreviewChangeEscalationError } from '../../domain/preview-runtime.js';
+import { DialogueKit, type ElementPoolItem } from '../../executors/dialogue-kit.js';
 
 /** sf_review 工具参数（精确类型；避免 string|string[] 污染）。 */
 interface ReviewToolArgs {
@@ -84,22 +85,51 @@ async function withRevision(runtime: SfRuntime, path: string, result: ToolResult
   return result;
 }
 
-async function guard(runtimePromise: Promise<SfRuntime>, fn: (runtime: SfRuntime) => Promise<ToolResult>): Promise<ToolResult> {
+/**
+ * 深度剥离工具返回值中的 undefined（对象属性/数组元素）。
+ * DSH 宿主对工具返回值做无损 JSON 校验（snapshotJsonValue/walkJsonValue）：嵌套 undefined 会触发
+ * ToolOutputError "value is not lossless JSON"（INVALID_TOOL_OUTPUT）整个返回值被拒——即便副作用
+ * （落盘）已成功（2026-12-27 缺陷修复：sf_dialogue extract-elements 的 source.excerpt 嵌套 undefined）。
+ * 可选字段因此整体省略而非置 undefined。
+ */
+function stripUndefinedDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(entry => stripUndefinedDeep(entry)).filter(entry => entry !== undefined);
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (entry === undefined) continue;
+      out[key] = stripUndefinedDeep(entry);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * 工具返回值统一 guard：按调用解析 runtime（CR-006 会话感知，resolveRuntime 由 host 注入）→ 执行
+ * → 无损剥离（stripUndefinedDeep，v1.6 缺陷修复不变量不回退）→ 如实标注 resolvedProjectRoot
+ * （设计 v1.4 §3.8：实际解析到的工程根可排查；附加字段，无损 JSON 口径不变）。
+ */
+async function guard(resolveRuntime: Promise<SfRuntime>, fn: (runtime: SfRuntime) => Promise<ToolResult>): Promise<ToolResult> {
+  let runtime: SfRuntime | undefined;
   try {
-    const runtime = await runtimePromise;
-    return await fn(runtime);
+    runtime = await resolveRuntime;
+    const result = stripUndefinedDeep(await fn(runtime)) as ToolResult;
+    result.resolvedProjectRoot = runtime.projectRoot;
+    return result;
   } catch (err) {
+    const label = runtime ? { resolvedProjectRoot: runtime.projectRoot } : {};
     if (err instanceof PreviewChangeEscalationError) {
-      return { ok: false, escalated: true, crId: err.crId, error: err.code, message: err.message };
+      return { ...label, ok: false, escalated: true, crId: err.crId, error: err.code, message: err.message };
     }
     if (err instanceof SfError) {
-      return { ok: false, error: err.code, message: err.message };
+      return { ...label, ok: false, error: err.code, message: err.message };
     }
-    return { ok: false, error: 'internal', message: String(err) };
+    return { ...label, ok: false, error: 'internal', message: String(err) };
   }
 }
 
-export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinition[] {
+export function buildTools(resolveRuntime: (exec: unknown) => Promise<SfRuntime>): DshToolDefinition[] {
   const tools: DshToolDefinition[] = [];
 
   // ---------- sf_project ----------
@@ -116,7 +146,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string', description: '对话来源引用（审计）' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as { action: string; name?: string; processModel?: string; mode?: string; targetDir?: string; projectId?: string; dialogRef?: string };
       if (input.action === 'list-projects') {
         const projects = await runtime.projects.list();
@@ -226,7 +256,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as Record<string, never> & {
         action: string; workItemId?: string; title?: string; goal?: string; scope?: string[];
         invariants?: string[]; scenarioIds?: string[]; riskLevel?: 'L0' | 'L1' | 'L2' | 'L3' | 'L4'; reason?: string; dialogRef?: string;
@@ -281,7 +311,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string', description: '对话确认引用（decide 必填——用户专属动作）' },
     }, ['action', 'workItemId', 'stageId']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as {
         action: string; workItemId: string; stageId: string; draft?: Record<string, JsonValue>;
         decision?: 'confirm' | 'reject' | 'confirm-with-conditions'; decider?: string; node?: string;
@@ -357,7 +387,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as Record<string, string | undefined> & { action: string };
       if (input.action === 'version') {
         if (!input.artifactId || !input.stageId || !input.workItemId || !input.content || !input.kind) {
@@ -442,7 +472,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as ReviewToolArgs;
       if (input.action === 'opinion-add') {
         if (!input.workItemId || !input.stageId || !input.artifactId || !input.content || !input.author) {
@@ -542,7 +572,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as Record<string, unknown> & { action: string; crId?: string };
       if (input.action === 'create') {
         if (!input.title || !input.requester || !input.reason || !input.riskLevel) {
@@ -653,7 +683,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as BaselineToolArgs;
       if (input.action === 'create') {
         if (!input.basis || !input.artifactVersions || !input.createdBy) {
@@ -695,7 +725,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as Record<string, unknown> & { action: string };
       if (input.action === 'publish') {
         if (!input.notes || !input.includedVersions || !input.releasedBy || !input.authorizationRef || !input.snapshotFiles) {
@@ -733,7 +763,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string' },
     }, ['action', 'workItemId', 'stageId']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as Record<string, Record<string, unknown> & string> & {
         action: string; workItemId: string; stageId: string; reason?: string;
       };
@@ -791,7 +821,7 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
       dialogRef: { type: 'string' },
     }, ['action']),
     output: { schema: OBJECT_SCHEMA, render: (_args, value) => text(value) },
-    execute: (args) => guard(runtimePromise, async (runtime) => {
+    execute: (args, exec) => guard(resolveRuntime(exec), async (runtime) => {
       const input = args as Record<string, unknown> & { action: string };
       if (input.action === 'create') {
         if (!input.workItemId || !input.buildId || !input.entry || !input.validUntil) {
@@ -888,6 +918,73 @@ export function buildTools(runtimePromise: Promise<SfRuntime>): DshToolDefinitio
         return preview ? { ok: true, preview } : { ok: false, error: 'not-found', message: input.previewId };
       }
       return { ok: false, error: 'validation', message: `unknown action: ${input.action}` };
+    }),
+  });
+
+  // ---------- sf_dialogue（对话工程 · DialogueKit 工具侧暴露，大纲 §5.3） ----------
+  // 补齐要素抽取（DialogueKit.addElements）此前仅测试调用、生产无工具暴露的缺口：
+  // 需求/设计对话中 Agent 把对话要素抽取进要素池、维护澄清清单并落盘（dialogue/），
+  // 是 S01/S02 生成的前置依赖（S01 collectInputs 读要素池，空池报缺口阻断准出）。
+  tools.push({
+    name: 'sf_dialogue',
+    description: 'SF 对话工程（DialogueKit，大纲 §5.3）：把对话要素抽取进要素池、维护澄清清单、读取要素池/澄清清单。需求/设计对话中 Agent 用它把对话要素与澄清落盘（S01/S02 生成的前置）；数据落盘 dialogue/element-pool-<workItemId>.json 与 dialogue/clarification-<workItemId>.json。要素 kind ∈ goal/constraint/invariant/decision/default/scenario/env/other；每条要素应带对话来源引用（dialogRef）以追溯最上游。',
+    parameters: schema({
+      action: { type: 'string', enum: ['extract-elements', 'add-clarifications', 'answer-clarification', 'list'], description: 'extract-elements=抽取要素入池；add-clarifications=添加澄清问题；answer-clarification=记录用户对澄清的回答；list=读取要素池+澄清清单' },
+      workItemId: { type: 'string', description: '工作项 ID（所有动作必填）' },
+      elements: { type: 'array', description: 'extract-elements：要素数组 [{kind, text, dialogRef?, excerpt?}]', items: OBJECT_SCHEMA },
+      clarifications: { type: 'array', description: 'add-clarifications：澄清数组 [{question, elementId?, options?, recommendation?}]', items: OBJECT_SCHEMA },
+      questionId: { type: 'string', description: 'answer-clarification：澄清问题 ID（Q-...）' },
+      answer: { type: 'string', description: 'answer-clarification：用户回答内容' },
+      decidedBy: { type: 'string', description: 'answer-clarification：决定人（用户本人，不得代决）' },
+      dialogRef: { type: 'string', description: '对话来源引用（追溯最上游）' },
+    }, ['action'], 'sf_dialogue 参数'),
+    output: { schema: OBJECT_SCHEMA, render: (_args: unknown, value: unknown) => text(value) },
+    execute: (input: unknown, exec) => guard(resolveRuntime(exec), async (runtime) => {
+      const kit = new DialogueKit(runtime.storage);
+      const args = (input ?? {}) as Record<string, unknown>;
+      const workItemId = args.workItemId as string | undefined;
+      const action = String(args.action ?? '');
+      if (!workItemId) return { ok: false, error: 'validation', message: 'workItemId 必填' };
+      if (action === 'list') {
+        const elements = await kit.listElements(workItemId);
+        const clarifications = await kit.listClarifications(workItemId);
+        return { ok: true, workItemId, elements, clarifications };
+      }
+      if (action === 'extract-elements') {
+        const items = (args.elements as Array<Record<string, unknown>> | undefined) ?? [];
+        if (items.length === 0) return { ok: false, error: 'validation', message: 'extract-elements 需要非空 elements 数组' };
+        const added = await kit.addElements(workItemId, items.map((item) => ({
+          elementId: (item.elementId as string | undefined) ?? '',
+          kind: (item.kind as ElementPoolItem['kind'] | undefined) ?? 'other',
+          text: String(item.text ?? ''),
+          source: { dialogRef: String(item.dialogRef ?? args.dialogRef ?? ''), excerpt: item.excerpt as string | undefined },
+          status: 'extracted' as const,
+        })));
+        return { ok: true, workItemId, added: added.length, elements: added };
+      }
+      if (action === 'add-clarifications') {
+        const items = (args.clarifications as Array<Record<string, unknown>> | undefined) ?? [];
+        if (items.length === 0) return { ok: false, error: 'validation', message: 'add-clarifications 需要非空 clarifications 数组' };
+        const added = await kit.addClarifications(workItemId, items.map((item) => ({
+          question: String(item.question ?? ''),
+          elementId: item.elementId as string | undefined,
+          options: item.options as string[] | undefined,
+          recommendation: item.recommendation as string | undefined,
+        })));
+        return { ok: true, workItemId, added: added.length, clarifications: added };
+      }
+      if (action === 'answer-clarification') {
+        const questionId = args.questionId as string | undefined;
+        const answer = args.answer as string | undefined;
+        if (!questionId || !answer) return { ok: false, error: 'validation', message: 'answer-clarification 需要 questionId 与 answer' };
+        const updated = await kit.answerClarification(workItemId, questionId, {
+          answer,
+          decidedBy: String(args.decidedBy ?? 'user（需求方）'),
+          dialogRef: args.dialogRef as string | undefined,
+        });
+        return { ok: true, workItemId, clarification: updated };
+      }
+      return { ok: false, error: 'validation', message: `unknown action: ${action}` };
     }),
   });
 
