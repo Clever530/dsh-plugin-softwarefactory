@@ -144,6 +144,16 @@ window.__ModuleLoader__.load({
         wsCollapseCard: '收起简洁版',
         wsFullDoc: '全文档缩放',
         wsDecideView: '查看审核内容',
+        // CR-007 待决策卡四动作（REQ-039/SC-029，设计 §3.9）
+        wsDecideReject: '否决',
+        wsDecideRejectReason: '否决理由（必填）',
+        wsDecideRejectSubmit: '提交否决',
+        wsDecideRejectCancel: '取消',
+        wsRejectReasonRequired: '否决理由必填——空理由被阻止（设计 §3.9）',
+        wsDecideSuggest: '其他建议',
+        wsRejectDone: '否决已记录（决定=reject，理由在案，阶段回 running 等待返工）',
+        wsSuggestJumped: '已跳转工作区对话——请在对话中陈述您的建议',
+        wsSuggestFail: '跳转失败：',
         wsExpandLoading: '读取工程视图数据…',
       },
       en: {
@@ -265,6 +275,16 @@ window.__ModuleLoader__.load({
         wsCollapseCard: 'Collapse',
         wsFullDoc: 'Full document',
         wsDecideView: 'Review content',
+        // CR-007 pending-decision card four actions (REQ-039/SC-029, design §3.9)
+        wsDecideReject: 'Reject',
+        wsDecideRejectReason: 'Rejection reason (required)',
+        wsDecideRejectSubmit: 'Submit rejection',
+        wsDecideRejectCancel: 'Cancel',
+        wsRejectReasonRequired: 'Rejection reason is required — empty reason is blocked (design §3.9)',
+        wsDecideSuggest: 'Other suggestions',
+        wsRejectDone: 'Rejection recorded (decision=reject, reason kept, stage back to running)',
+        wsSuggestJumped: 'Jumped to workspace dialogue — state your suggestion there',
+        wsSuggestFail: 'Jump failed: ',
         wsExpandLoading: 'Loading engineering view data…',
       },
     };
@@ -688,6 +708,9 @@ window.__ModuleLoader__.load({
       const [overview, setOverview] = React.useState(null);
       const [overviewError, setOverviewError] = React.useState(null);
       const [expOpenCode, setExpOpenCode] = React.useState(null);
+      // CR-007 待决策卡四动作：否决面板状态（打开节点 key + 理由草稿；空理由阻止并提示）。
+      const [rejectKey, setRejectKey] = React.useState(null);
+      const [rejectReason, setRejectReason] = React.useState('');
       if (!ws) return h('div', { className: 'sf-dim' }, t('wsZoomLoading'));
       const modulesById = {};
       for (const m of ws.modules || []) modulesById[m.id] = m;
@@ -856,6 +879,47 @@ window.__ModuleLoader__.load({
         }, okText, `dispatch-stage ${stageId}`);
         if (ok) openRightTab();
       };
+      // CR-007/REQ-039「其他建议」跳转：Host seed-suggestion 生成预制提示词（卡片上下文+框架模板）+留审计 →
+      // DSH 原生 uiWorkspace.startSession(wsId,{prompt,agentPreset}) 开启工作区对话（preset sf-requester，设计 §3.9）；
+      // 跳转后用户建议在对话中经澄清/决定流程记录（sf_dialogue），不静默写入产物；采纳与否由用户本人裁决（§2.4）。
+      const onSuggestionJump = async (node) => {
+        const project = ws.project;
+        if (!project || !project.rootPath) { setNavMsg({ text: t('wsNoCurrentProject'), ok: false }); return; }
+        const rootPath = project.rootPath;
+        let seeded = null;
+        try {
+          seeded = await postAction('seed-suggestion', {
+            stageId: node.stageId, node: node.node, description: node.description,
+            workItemId: currentWi ? currentWi.workItemId : undefined,
+          });
+        } catch (err) {
+          setNavMsg({ text: t('wsSuggestFail') + String(err && err.message ? err.message : err), ok: false });
+          return;
+        }
+        if (!seeded || seeded.ok !== true || !seeded.prompt) {
+          setNavMsg({ text: t('wsSuggestFail') + String((seeded && seeded.message) || 'no prompt'), ok: false });
+          return;
+        }
+        const ok = await reportNav(async () => {
+          const wsId = await ensureProjectWorkspace(rootPath);
+          dshCtx.uiWorkspace.startSession(wsId, { prompt: seeded.prompt, agentPreset: WS_PROJECT_PRESET });
+        }, t('wsSuggestJumped'), `seed-suggestion ${node.stageId}:${node.node}`);
+        if (ok) openRightTab();
+      };
+      // CR-007 否决提交：理由必填（客户端门禁——空理由阻止并提示；服务端 reject-decision 二次门禁）。
+      const onSubmitReject = async (node) => {
+        const reason = rejectReason.trim();
+        if (!reason) { setNavMsg({ text: t('wsRejectReasonRequired'), ok: false }); return; }
+        const result = await onAction('reject-decision', {
+          workItemId: currentWi.workItemId, stageId: node.stageId, user: '需求方（面板）', reason: reason,
+        });
+        if (result && result.ok) {
+          setRejectKey(null); setRejectReason('');
+          setNavMsg({ text: t('wsRejectDone'), ok: true });
+        } else {
+          setNavMsg({ text: String((result && result.message) || 'reject failed'), ok: false });
+        }
+      };
       const onChangeNew = () => dispatchStage('CR', t('wsStageSeed'));
       const onDialogueAction = () => jumpToWorkspaceDialogue(t('wsNavDialogue'));
 
@@ -924,23 +988,58 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'sf-chip' }, t('wsChangeDomains'), '：', ws.activeDomains.join('、'))
             : null,
           h('span', { className: 'sf-dim', style: { fontSize: 11 } }, t('wsDialogueHint'))),
-        // 待决定（保留既有功能：人工节点确认——面板按钮=用户本人；2026-12-26 功能2：查看审核内容按钮）。
+        // 待决定（CR-007 四动作：查看/确定/否决/其他建议——REQ-039/SC-029，设计 §3.9；
+        // 面板按钮=用户本人（§2.4）；否决理由必填（空理由阻止并提示）；各动作与跳转留审计）。
         (props.state && (props.state.pendingHumanNodes || []).length > 0 && currentWi)
           ? h('div', { className: 'sf-ws-card' },
             h('h4', null, t('secDecide')),
-            props.state.pendingHumanNodes.map(node => h('div', { key: node.stageId + ':' + node.node, className: 'sf-row' },
-              h('span', null, node.stageId, ' · ', node.description),
-              // 查看审核内容：打开该阶段产物文件（ZoomModal 全文+缩放）——用户看到需审核的具体内容再决定。
-              /^S0[1-5]$/.test(node.stageId) ? h('button', {
-                className: 'sf-btn', disabled: props.busy,
-                onClick: () => setZoomStage({ stage: node.stageId, title: node.description }),
-              }, t('wsDecideView')) : null,
-              h('button', {
-                className: 'sf-btn', disabled: props.busy,
-                onClick: () => onAction('record-confirmation', {
-                  workItemId: currentWi.workItemId, stageId: node.stageId, user: '需求方（面板）',
-                }),
-              }, t('confirmStage')))))
+            props.state.pendingHumanNodes.map(node => {
+              const nodeKey = node.stageId + ':' + node.node;
+              const rejectOpen = rejectKey === nodeKey;
+              return h('div', { key: nodeKey, className: 'sf-row' },
+                h('span', null, node.stageId, ' · ', node.description),
+                // 查看审核内容：打开该阶段产物文件（ZoomModal 全文+缩放）——用户看到需审核的具体内容再决定。
+                /^S0[1-5]$/.test(node.stageId) ? h('button', {
+                  className: 'sf-btn', disabled: props.busy,
+                  onClick: () => setZoomStage({ stage: node.stageId, title: node.description }),
+                }, t('wsDecideView')) : null,
+                // 确定：既有 record-confirmation 语义（决定人=用户本人）。
+                h('button', {
+                  className: 'sf-btn', disabled: props.busy,
+                  onClick: () => onAction('record-confirmation', {
+                    workItemId: currentWi.workItemId, stageId: node.stageId, user: '需求方（面板）',
+                  }),
+                }, t('confirmStage')),
+                // 否决：理由必填——面板内联理由输入；空理由阻止并提示；提交走 reject-decision（决定=reject+审计）。
+                rejectOpen
+                  ? h(React.Fragment, null,
+                    h('input', {
+                      className: 'sf-reject-reason', placeholder: t('wsDecideRejectReason'),
+                      value: rejectReason, disabled: props.busy,
+                      onChange: ev => setRejectReason(ev.target.value),
+                      onKeyDown: ev => { if (ev.key === 'Enter') onSubmitReject(node); },
+                    }),
+                    h('button', {
+                      className: 'sf-btn sf-ws-delete', disabled: props.busy || !rejectReason.trim(),
+                      onClick: () => onSubmitReject(node),
+                    }, t('wsDecideRejectSubmit')),
+                    h('button', {
+                      className: 'sf-btn', disabled: props.busy,
+                      onClick: () => { setRejectKey(null); setRejectReason(''); },
+                    }, t('wsDecideRejectCancel')),
+                    !rejectReason.trim()
+                      ? h('span', { className: 'sf-err', style: { fontSize: 11 } }, t('wsRejectReasonRequired'))
+                      : null)
+                  : h('button', {
+                    className: 'sf-btn sf-ws-delete', disabled: props.busy,
+                    onClick: () => { setRejectKey(nodeKey); setRejectReason(''); },
+                  }, t('wsDecideReject')),
+                // 其他建议：Host seed-suggestion 预制提示词+审计 → DSH 原生 startSession 跳转工作区对话。
+                h('button', {
+                  className: 'sf-btn', disabled: props.busy,
+                  onClick: () => onSuggestionJump(node),
+                }, t('wsDecideSuggest')));
+            }))
           : null,
         // 可以体验（保留既有功能：体验版知悉 REQ-020）
         (props.state && (props.state.previews || []).length > 0)

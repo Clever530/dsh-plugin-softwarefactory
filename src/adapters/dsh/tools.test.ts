@@ -207,6 +207,63 @@ describe('Host 路由（/sf）', () => {
     expect(decisions?.[0]?.decider).toBe('需求方用户');
   });
 
+  it('reject-decision：面板否决记录决定=reject+理由必填（CR-007/REQ-039/SC-029）', async () => {
+    const { runtime } = await makeRuntime();
+    const { DialogueKit } = await import('../../executors/dialogue-kit.js');
+    await new DialogueKit(runtime.storage).addElements('WI-001', [
+      { elementId: 'EL-1', kind: 'goal', text: '目标', source: { dialogRef: 'conv:1' }, status: 'extracted' },
+      { elementId: 'EL-2', kind: 'constraint', text: '约束', source: { dialogRef: 'conv:1' }, status: 'extracted' },
+    ]);
+    await callTool(buildTools(async () => runtime), 'sf_workitem', { action: 'create', title: 't', goal: 'g', scope: [], scenarioIds: [] });
+    // reject 语义要求阶段 running（startStage 后不 submitDraft——submitDraft 转 review 仅容 confirm）。
+    await runtime.engine.startStage('WI-001', 'S01');
+    const ok = fakeResponse();
+    await handleActionRoute(runtime, {
+      action: 'reject-decision', workItemId: 'WI-001', stageId: 'S01', user: '需求方用户', reason: '验收条件不清，先补充',
+    }, ok);
+    expect(ok.statusCode).toBe(200);
+    const workItem = runtime.engine.getWorkItem('WI-001');
+    const decisions = workItem?.stageRefs.S01?.decisions as Array<Record<string, unknown>> | undefined;
+    expect(decisions?.[0]?.decision).toBe('reject');
+    expect(decisions?.[0]?.decider).toBe('需求方用户');
+    expect(String(decisions?.[0]?.comment)).toContain('验收条件不清，先补充');
+    // 阶段回 running 等待返工（设计 §3.9 reject 语义）。
+    expect(workItem?.stageStates?.S01).toBe('running');
+    // 各动作留审计（review.decision，设计 §3.9）。
+    const audit = await runtime.storage.readAudit();
+    expect(audit.some(e => e.action === 'review.decision' && String(e.reason ?? '').includes('decision=reject'))).toBe(true);
+    // 空理由 → 400 阻止（否决理由必填）。
+    const empty = fakeResponse();
+    await handleActionRoute(runtime, { action: 'reject-decision', workItemId: 'WI-001', stageId: 'S01', user: '需求方用户', reason: '   ' }, empty);
+    expect(empty.statusCode).toBe(400);
+    // 缺 user → 400。
+    const noUser = fakeResponse();
+    await handleActionRoute(runtime, { action: 'reject-decision', workItemId: 'WI-001', stageId: 'S01', reason: 'x' }, noUser);
+    expect(noUser.statusCode).toBe(400);
+  });
+
+  it('seed-suggestion：「其他建议」跳转预制提示词含卡片上下文+框架模板，留审计（CR-007/REQ-039）', async () => {
+    const { runtime } = await makeRuntime();
+    const res = fakeResponse();
+    await handleActionRoute(runtime, {
+      action: 'seed-suggestion', stageId: 'S01', node: 'confirm-requirements', description: '需求确认', workItemId: 'WI-001',
+    }, res);
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body) as { ok: boolean; prompt: string };
+    expect(body.ok).toBe(true);
+    expect(body.prompt).toContain('S01');
+    expect(body.prompt).toContain('confirm-requirements');
+    expect(body.prompt).toContain('需求确认');
+    expect(body.prompt).toContain('其他建议');
+    // 跳转留审计（workspace.suggestion-jump，设计 §3.9）。
+    const audit = await runtime.storage.readAudit();
+    expect(audit.some(e => e.action === 'workspace.suggestion-jump')).toBe(true);
+    // 缺字段 → 400。
+    const bad = fakeResponse();
+    await handleActionRoute(runtime, { action: 'seed-suggestion', stageId: 'S01' }, bad);
+    expect(bad.statusCode).toBe(400);
+  });
+
   it('人工记录形态工作项（缺 stageStates）→ state 路由 200 不抛错 + sf_project status 无损 JSON', async () => {
     // dogfooding 实测缺陷复现：手工维护的 WI-001.json 无 stageStates → collectPendingHumanNodes 曾抛错 →
     // DSH webserver 将 handler 抛错映射为 400（面板「状态读取失败：HTTP 400」）。修复后防御性读取。

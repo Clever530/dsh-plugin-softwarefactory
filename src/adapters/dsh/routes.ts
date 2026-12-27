@@ -53,6 +53,22 @@ function crStatusOf(cr: unknown): string {
   return 'unknown';
 }
 
+/**
+ * CR-007/REQ-039「其他建议」跳转预制提示词模板（设计 §3.9）：卡片上下文（工作项/阶段/节点/描述）
+ * +「其他建议」框架文本——引导用户在对话中陈述建议；跳转后建议经澄清/决定流程（sf_dialogue）记录，
+ * 不静默写入产物；是否采纳由用户本人裁决（人工节点决定人=用户本人，§2.4）。
+ */
+export function buildSuggestionPrompt(input: { workItemId?: string; stageId: string; node: string; description: string }): string {
+  const wi = input.workItemId ? `工作项 ${input.workItemId} · ` : '';
+  return [
+    `【SF 待决策卡·其他建议】${wi}阶段 ${input.stageId} · 节点 ${input.node}`,
+    `卡片描述：${input.description}`,
+    '——',
+    `您对该待决策项（阶段 ${input.stageId}、节点 ${input.node}）有其他建议。请在对话中陈述您的建议（可包含：替代方案/约束补充/风险提醒/验收条件调整）。`,
+    '收到后 Agent 将经澄清清单（sf_dialogue）与决定流程记录，不会静默写入产物；是否采纳由您本人裁决（人工节点决定人=用户本人，§2.4）。',
+  ].join('\n');
+}
+
 async function readBody(req: DshWebRequest, limit = 1024 * 1024): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -377,6 +393,58 @@ export async function handleActionRoute(
         dialogRef: body.dialogRef as string | undefined ?? 'panel:requester-view',
       });
       json(res, 200, { ok: true, decisionId });
+      return;
+    }
+    if (action === 'reject-decision') {
+      // CR-007/REQ-039/SC-029：待决策卡「否决」——人工节点决定记录为 reject+理由必填（设计 §3.9）。
+      // 否决≠删除数据（REQ-017）；决定记录+审计（review.decision）由 engine.recordHumanDecision 写入；
+      // reject 语义：阶段回 running 等待返工；下游 decide 节点以 reject 记录为用户裁决输入。
+      const workItemId = body.workItemId as string | undefined;
+      const stageId = body.stageId as string | undefined;
+      const user = body.user as string | undefined;
+      const reason = typeof body.reason === 'string' ? (body.reason as string).trim() : '';
+      if (!workItemId || !stageId || !user) {
+        json(res, 400, { ok: false, error: 'validation', message: 'reject-decision 需要 workItemId/stageId/user' });
+        return;
+      }
+      if (!reason) {
+        json(res, 400, { ok: false, error: 'validation', message: 'reject-decision 需要非空否决理由（否决理由必填，设计 §3.9）' });
+        return;
+      }
+      const decisionId = `DE-${workItemId}-${stageId}-panel-reject-${Date.now().toString(36)}`;
+      await runtime.engine.recordHumanDecision(workItemId, stageId, {
+        decision: 'reject',
+        decisionId,
+        decider: user,
+        comment: `面板否决（需求提出者视图）——理由：${reason}`,
+        dialogRef: body.dialogRef as string | undefined ?? 'panel:requester-view',
+      });
+      json(res, 200, { ok: true, decisionId, reason });
+      return;
+    }
+    if (action === 'seed-suggestion') {
+      // CR-007/REQ-039/SC-029：「其他建议」跳转——Host 生成预制提示词（卡片上下文+框架模板，设计 §3.9）+留审计；
+      // Client 随后经 DSH 原生 uiWorkspace.startSession(wsId,{prompt,agentPreset}) 开启工作区对话
+      // （REQ-015/016：插件不代理原生链路；跳转后建议在对话中经澄清/决定流程记录）。
+      const stageId = body.stageId as string | undefined;
+      const node = body.node as string | undefined;
+      const description = body.description as string | undefined;
+      const workItemId = body.workItemId as string | undefined;
+      if (!stageId || !node || !description) {
+        json(res, 400, { ok: false, error: 'validation', message: 'seed-suggestion 需要 stageId/node/description' });
+        return;
+      }
+      const prompt = buildSuggestionPrompt({ workItemId, stageId, node, description });
+      const ts = new Date().toISOString();
+      await runtime.storage.appendAudit({
+        ts, actor: 'sf-adapter', role: 'agent(dsh-adapter)',
+        action: AUDIT_ACTIONS.suggestionJump, object: `${workItemId ?? '-'}/${stageId}:${node}`,
+        before: '', after: 'prompt-seeded',
+        reason: `其他建议跳转：卡片上下文（stage=${stageId}, node=${node}）+「其他建议」框架模板；Client 经 DSH 原生 startSession 跳转（设计 §3.9）`,
+        dialogRef: (body.dialogRef as string | undefined) ?? 'panel:requester-view',
+      });
+      runtime.eventBus.emit('audit.appended', { action: AUDIT_ACTIONS.suggestionJump, object: `${stageId}:${node}` }, ts);
+      json(res, 200, { ok: true, prompt });
       return;
     }
     if (action === 'create-project') {
