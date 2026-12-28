@@ -39,7 +39,7 @@ async function fakeRuntime(root: string, projects: ProjectRecord[], meta?: Recor
     engine: { listWorkItems: () => [] },
     changes: { list: async () => [] },
     storage,
-    projects: { list: async () => projects },
+    projects: { list: async () => projects, listUnion: async () => projects },
   } as unknown as SfRuntime;
 }
 

@@ -6,11 +6,12 @@
  */
 import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import type { DshWebRequest, DshWebResponse } from './context.js';
+import type { DshWebRequest, DshWebResponse, SfSessionAccess } from './context.js';
 import type { SfRuntime } from '../../runtime.js';
 import type { ProjectRecord } from '../../domain/project-registry.js';
 import { buildOverview } from './overview.js';
 import { buildWorkspaceData, deriveDomainsFromTargets, type WorkspaceChangeInfo } from './workspace.js';
+import { handleDispatchStage } from './dispatch.js';
 import { isArtifactDocument, renderDocumentMarkdown } from '../../domain/artifact-document.js';
 import { AUDIT_ACTIONS } from '../../core/storage-interface.js';
 
@@ -50,6 +51,22 @@ function crStatusOf(cr: unknown): string {
   if (typeof record.status === 'string' && record.status) return record.status;
   if (typeof record.state === 'string' && record.state) return record.state;
   return 'unknown';
+}
+
+/**
+ * CR-007/REQ-039「其他建议」跳转预制提示词模板（设计 §3.9）：卡片上下文（工作项/阶段/节点/描述）
+ * +「其他建议」框架文本——引导用户在对话中陈述建议；跳转后建议经澄清/决定流程（sf_dialogue）记录，
+ * 不静默写入产物；是否采纳由用户本人裁决（人工节点决定人=用户本人，§2.4）。
+ */
+export function buildSuggestionPrompt(input: { workItemId?: string; stageId: string; node: string; description: string }): string {
+  const wi = input.workItemId ? `工作项 ${input.workItemId} · ` : '';
+  return [
+    `【SF 待决策卡·其他建议】${wi}阶段 ${input.stageId} · 节点 ${input.node}`,
+    `卡片描述：${input.description}`,
+    '——',
+    `您对该待决策项（阶段 ${input.stageId}、节点 ${input.node}）有其他建议。请在对话中陈述您的建议（可包含：替代方案/约束补充/风险提醒/验收条件调整）。`,
+    '收到后 Agent 将经澄清清单（sf_dialogue）与决定流程记录，不会静默写入产物；是否采纳由您本人裁决（人工节点决定人=用户本人，§2.4）。',
+  ].join('\n');
 }
 
 async function readBody(req: DshWebRequest, limit = 1024 * 1024): Promise<Record<string, unknown>> {
@@ -194,15 +211,15 @@ export async function handleOverviewRoute(runtime: SfRuntime, res: DshWebRespons
 /**
  * GET /sf/workspace：需求提出者工作区只读聚合（CR-004/REQ-026~036，设计 §3.7；预览 v0.2）。
  * 项目列表 + 六模块生命周期 + 显示顺序 + 资料权限矩阵 + 变更域。只读（REQ-016 写路径不变）。
- * 项目列表=全局登记表（主工程根 process/projects.json），跨工作区一致（用户指令 2026-12-26 缺陷修复 3）：
- * 不再合成「当前项目」派生条目——下拉仅列登记表项目，无项目时为空列表。
+ * 项目列表=注册表联合视图（当前根+直接父根注册表，近者优先去重；缺陷①修复 conv:2026-12-27T12:35，扫描限一层），跨工作区一致：
+ * 子项目工作区亦可见祖先登记项目（修复「进去之后无法看到项目」）；无项目时为空列表。
  * @param runtime - 当前激活项目运行时（?project= 解析；模块/变更数据源）。
  * @param primary - 主工程运行时（登记表来源；缺省回退 runtime）。
  */
 export async function handleWorkspaceRoute(runtime: SfRuntime, res: DshWebResponse, primary?: SfRuntime): Promise<void> {
   try {
     const workItems = runtime.engine.listWorkItems();
-    const registryProjects = await (primary ?? runtime).projects.list();
+    const registryProjects = await (primary ?? runtime).projects.listUnion();
     const projects: ProjectRecord[] = [...registryProjects];
     // 变更域：显式设置优先；未设置时自动识别（deriveDomainsFromTargets——用户指令 2026-12-26：
     // 读取变更单自动识别变更域排序，无需人工勾选）。
@@ -262,12 +279,52 @@ export async function handleArtifactRoute(runtime: SfRuntime, url: URL, res: Dsh
   }
 }
 
-export async function handleActionRoute(runtime: SfRuntime, body: Record<string, unknown>, res: DshWebResponse): Promise<void> {
+/** POST /sf/action 依赖注入面（host.ts 闭包接线；缺省动作不消费）。 */
+export interface ActionRouteDeps {
+  /** 会话读取（dispatch-stage 对话打包；缺失则降级——要素池+澄清+产物）。 */
+  sessionAccess?: SfSessionAccess;
+  /** 项目感知运行时解析（dispatch-stage projectId；与 GET ?project= 同语义）。 */
+  resolveProjectRuntime?: (projectId: string) => Promise<SfRuntime | null>;
+}
+
+export async function handleActionRoute(
+  runtime: SfRuntime,
+  body: Record<string, unknown>,
+  res: DshWebResponse,
+  deps?: ActionRouteDeps,
+): Promise<void> {
   const action = typeof body.action === 'string' ? body.action : '';
   try {
     if (action === 'refresh') {
       stateVersion += 1;
       json(res, 200, { ok: true, stateVersion });
+      return;
+    }
+    if (action === 'dispatch-stage') {
+      // 阶段按钮派发（dogfooding 修复 2）：读当前会话对话→按按钮打包落盘 dialogue/→返回新会话播种 prompt。
+      // 打包 spec（用户确认 2026-12-27）：S01 原文 JSON；S02/CR 归纳 MD（要素池+澄清+产物组装）；S03/S04/S05 只引用产物。
+      const projectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : undefined;
+      let target = runtime;
+      if (projectId) {
+        const resolved = deps?.resolveProjectRuntime
+          ? await deps.resolveProjectRuntime(projectId).catch(() => null)
+          : null;
+        if (!resolved) {
+          json(res, 404, { ok: false, error: 'unknown-project', message: `未登记或不可用的项目：${projectId}` });
+          return;
+        }
+        target = resolved;
+      }
+      const result = await handleDispatchStage(
+        target,
+        {
+          stageId: typeof body.stageId === 'string' ? body.stageId : '',
+          workItemId: typeof body.workItemId === 'string' ? body.workItemId : undefined,
+          projectId,
+        },
+        { sessionAccess: deps?.sessionAccess },
+      );
+      json(res, result.ok ? 200 : 400, result);
       return;
     }
     if (action === 'export-markdown') {
@@ -338,6 +395,58 @@ export async function handleActionRoute(runtime: SfRuntime, body: Record<string,
       json(res, 200, { ok: true, decisionId });
       return;
     }
+    if (action === 'reject-decision') {
+      // CR-007/REQ-039/SC-029：待决策卡「否决」——人工节点决定记录为 reject+理由必填（设计 §3.9）。
+      // 否决≠删除数据（REQ-017）；决定记录+审计（review.decision）由 engine.recordHumanDecision 写入；
+      // reject 语义：阶段回 running 等待返工；下游 decide 节点以 reject 记录为用户裁决输入。
+      const workItemId = body.workItemId as string | undefined;
+      const stageId = body.stageId as string | undefined;
+      const user = body.user as string | undefined;
+      const reason = typeof body.reason === 'string' ? (body.reason as string).trim() : '';
+      if (!workItemId || !stageId || !user) {
+        json(res, 400, { ok: false, error: 'validation', message: 'reject-decision 需要 workItemId/stageId/user' });
+        return;
+      }
+      if (!reason) {
+        json(res, 400, { ok: false, error: 'validation', message: 'reject-decision 需要非空否决理由（否决理由必填，设计 §3.9）' });
+        return;
+      }
+      const decisionId = `DE-${workItemId}-${stageId}-panel-reject-${Date.now().toString(36)}`;
+      await runtime.engine.recordHumanDecision(workItemId, stageId, {
+        decision: 'reject',
+        decisionId,
+        decider: user,
+        comment: `面板否决（需求提出者视图）——理由：${reason}`,
+        dialogRef: body.dialogRef as string | undefined ?? 'panel:requester-view',
+      });
+      json(res, 200, { ok: true, decisionId, reason });
+      return;
+    }
+    if (action === 'seed-suggestion') {
+      // CR-007/REQ-039/SC-029：「其他建议」跳转——Host 生成预制提示词（卡片上下文+框架模板，设计 §3.9）+留审计；
+      // Client 随后经 DSH 原生 uiWorkspace.startSession(wsId,{prompt,agentPreset}) 开启工作区对话
+      // （REQ-015/016：插件不代理原生链路；跳转后建议在对话中经澄清/决定流程记录）。
+      const stageId = body.stageId as string | undefined;
+      const node = body.node as string | undefined;
+      const description = body.description as string | undefined;
+      const workItemId = body.workItemId as string | undefined;
+      if (!stageId || !node || !description) {
+        json(res, 400, { ok: false, error: 'validation', message: 'seed-suggestion 需要 stageId/node/description' });
+        return;
+      }
+      const prompt = buildSuggestionPrompt({ workItemId, stageId, node, description });
+      const ts = new Date().toISOString();
+      await runtime.storage.appendAudit({
+        ts, actor: 'sf-adapter', role: 'agent(dsh-adapter)',
+        action: AUDIT_ACTIONS.suggestionJump, object: `${workItemId ?? '-'}/${stageId}:${node}`,
+        before: '', after: 'prompt-seeded',
+        reason: `其他建议跳转：卡片上下文（stage=${stageId}, node=${node}）+「其他建议」框架模板；Client 经 DSH 原生 startSession 跳转（设计 §3.9）`,
+        dialogRef: (body.dialogRef as string | undefined) ?? 'panel:requester-view',
+      });
+      runtime.eventBus.emit('audit.appended', { action: AUDIT_ACTIONS.suggestionJump, object: `${stageId}:${node}` }, ts);
+      json(res, 200, { ok: true, prompt });
+      return;
+    }
     if (action === 'create-project') {
       // 新建项目（REQ-026/SC-017）：服务端建目录骨架+初始化+登记；客户端随后 DSH 原生 workspaces.create+startSession。
       const name = body.name as string | undefined;
@@ -401,6 +510,7 @@ export async function handleRequest(
   res: DshWebResponse,
   peer?: { principal?: { kind?: string } },
   resolveProjectRuntime?: (projectId: string) => Promise<SfRuntime | null>,
+  sessionAccess?: SfSessionAccess,
 ): Promise<void> {
   const rejection = requestRejection(peer);
   if (rejection !== 0) {
@@ -450,7 +560,7 @@ export async function handleRequest(
   }
   if (method === 'POST' && path === '/action') {
     const body = await readBody(req);
-    await handleActionRoute(runtime, body, res);
+    await handleActionRoute(runtime, body, res, { sessionAccess, resolveProjectRuntime });
     return;
   }
   json(res, 404, { ok: false, error: 'not-found', message: `${method} ${path}` });

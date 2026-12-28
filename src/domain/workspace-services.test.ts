@@ -2,7 +2,7 @@
  * CR-004 工作区服务测试：ProjectRegistry（项目登记/新建/选择，设计 §3.4/§3.7）
  * + MaterialPolicy（资料权限矩阵，REQ-036/Q9/Q10）。
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -192,5 +192,143 @@ describe('MaterialPolicy（CR-004/REQ-036）', () => {
   it('check：未知步骤拒绝', async () => {
     const policy = new MaterialPolicy();
     await expect(policy.check('unknown-step' as never, ['design'])).rejects.toThrow(ValidationError);
+  });
+});
+
+describe('缺陷①修复：注册表联合视图+工作区级重名检测（conv:2026-12-27T12:35 用户裁决「不开 CR 直接修」）', () => {
+  const ancestorRecord = (root: string) => ({
+    projectId: '132', name: '132', rootPath: path.join(root, '132'), createdAt: 'x', lastOpenedAt: 'x',
+  });
+  const writeAncestorRegistry = (root: string): void => {
+    mkdirSync(path.join(root, 'process'), { recursive: true });
+    writeFileSync(path.join(root, 'process', 'projects.json'),
+      JSON.stringify({ projects: [ancestorRecord(root)], updatedAt: 'x' }), 'utf8');
+  };
+
+  it('listUnion：子项目工作区可见祖先登记项目（修复「进去之后无法看到项目」）', async () => {
+    const root = makeRoot();
+    const child = mkdtempSync(path.join(root, 'child-'));
+    writeAncestorRegistry(root);
+    const childRegistry = new ProjectRegistry(new FileStorageAdapter(child), new EventBus(), { projectRoot: child });
+    expect(await childRegistry.list()).toEqual([]);
+    const union = await childRegistry.listUnion();
+    expect(union.some(p => p.projectId === '132' && p.rootPath === path.join(root, '132'))).toBe(true);
+  });
+
+  it('create 同名命中祖先注册表：指向不新建（无嵌套目录、祖先结构不变、复制登记进当前注册表）', async () => {
+    const root = makeRoot();
+    const child = mkdtempSync(path.join(root, 'child-'));
+    mkdirSync(path.join(root, '132'), { recursive: true });
+    writeFileSync(path.join(root, '132', 'sf.json'), '{"sentinel":1}', 'utf8');
+    writeAncestorRegistry(root);
+    const childRegistry = new ProjectRegistry(new FileStorageAdapter(child), new EventBus(), { projectRoot: child });
+    const result = await childRegistry.create({ name: '132', dialogRef: 'conv:test' });
+    expect(result.created).toBe(false);
+    expect(result.project.rootPath).toBe(path.join(root, '132'));
+    expect((await childRegistry.list()).some(p => p.projectId === '132')).toBe(true);
+    expect(existsSync(path.join(child, '132'))).toBe(false);
+    expect(readFileSync(path.join(root, '132', 'sf.json'), 'utf8')).toBe('{"sentinel":1}');
+  });
+
+  it('create 默认目标结构已存在（sf.json 在、未登记）：不新建骨架、登记并指向', async () => {
+    const root = makeRoot();
+    mkdirSync(path.join(root, '132'), { recursive: true });
+    writeFileSync(path.join(root, '132', 'sf.json'), '{"sentinel":2}', 'utf8');
+    const registry = new ProjectRegistry(new FileStorageAdapter(root), new EventBus(), { projectRoot: root });
+    const result = await registry.create({ name: '132' });
+    expect(result.created).toBe(false);
+    expect(readFileSync(path.join(root, '132', 'sf.json'), 'utf8')).toBe('{"sentinel":2}');
+    expect(existsSync(path.join(root, '132', 'process'))).toBe(false);
+  });
+
+  it('create 祖先根同名目录存在但未登记：指向既有文件夹、不嵌套创建', async () => {
+    const root = makeRoot();
+    const child = mkdtempSync(path.join(root, 'child-'));
+    mkdirSync(path.join(root, '132'), { recursive: true });
+    writeFileSync(path.join(root, '132', 'sf.json'), '{"sentinel":3}', 'utf8');
+    const childRegistry = new ProjectRegistry(new FileStorageAdapter(child), new EventBus(), { projectRoot: child });
+    const result = await childRegistry.create({ name: '132' });
+    expect(result.created).toBe(false);
+    expect(result.project.rootPath).toBe(path.join(root, '132'));
+    expect(existsSync(path.join(child, '132'))).toBe(false);
+  });
+
+  it('create 全链无同名：照常新建（created:true+骨架）', async () => {
+    const root = makeRoot();
+    const child = mkdtempSync(path.join(root, 'child-'));
+    const childRegistry = new ProjectRegistry(new FileStorageAdapter(child), new EventBus(), { projectRoot: child });
+    const result = await childRegistry.create({ name: 'defect1-newproj' });
+    expect(result.created).toBe(true);
+    expect(existsSync(path.join(child, 'defect1-newproj', 'sf.json'))).toBe(true);
+  });
+});
+
+describe('缺陷③修复：联合视图条目可选择/删除（conv:2026-12-28T20:22 用户报告「条目无法选择到132并删除」）', () => {
+  const ancestorRecord = (root: string) => ({
+    projectId: '132', name: '132', rootPath: path.join(root, '132'), createdAt: 'x', lastOpenedAt: 'x',
+  });
+  const writeAncestorRegistry = (root: string): void => {
+    mkdirSync(path.join(root, 'process'), { recursive: true });
+    writeFileSync(path.join(root, 'process', 'projects.json'),
+      JSON.stringify({ projects: [ancestorRecord(root)], updatedAt: 'x' }), 'utf8');
+  };
+
+  it('select：仅祖先注册表条目 → 复制登记进当前注册表（指向、无嵌套、祖先注册表不变、审计留痕）', async () => {
+    const root = makeRoot();
+    const child = mkdtempSync(path.join(root, 'child-'));
+    writeAncestorRegistry(root);
+    const childRegistry = new ProjectRegistry(new FileStorageAdapter(child), new EventBus(), { projectRoot: child, now: () => '2026-12-28T12:00:00.000Z' });
+    const record = await childRegistry.select('132', 'conv:test');
+    expect(record.rootPath).toBe(path.join(root, '132'));
+    expect(record.lastOpenedAt).toBe('2026-12-28T12:00:00.000Z');
+    expect((await childRegistry.list()).some(p => p.projectId === '132')).toBe(true);
+    expect(existsSync(path.join(child, '132'))).toBe(false);
+    const ancestor = JSON.parse(readFileSync(path.join(root, 'process', 'projects.json'), 'utf8')) as { projects: Array<{ projectId: string }> };
+    expect(ancestor.projects.map(p => p.projectId)).toEqual(['132']);
+    const audit = await new FileStorageAdapter(child).readAudit();
+    expect(audit.some(e => e.action === 'project.select' && String(e.after).includes('复制登记'))).toBe(true);
+  });
+
+  it('select：全注册表均无条目 → 仍抛错（不静默造登记）', async () => {
+    const root = makeRoot();
+    const child = mkdtempSync(path.join(root, 'child-'));
+    writeAncestorRegistry(root);
+    const childRegistry = new ProjectRegistry(new FileStorageAdapter(child), new EventBus(), { projectRoot: child });
+    await expect(childRegistry.select('nope')).rejects.toThrow(ValidationError);
+  });
+
+  it('remove：仅祖先注册表条目 → 注销祖先副本（仅登记、磁盘保留、当前注册表不污染）', async () => {
+    const root = makeRoot();
+    const child = mkdtempSync(path.join(root, 'child-'));
+    mkdirSync(path.join(root, '132'), { recursive: true });
+    writeFileSync(path.join(root, '132', 'sf.json'), '{"sentinel":4}', 'utf8');
+    writeAncestorRegistry(root);
+    const childRegistry = new ProjectRegistry(new FileStorageAdapter(child), new EventBus(), { projectRoot: child });
+    await childRegistry.remove('132', 'conv:test');
+    const ancestor = JSON.parse(readFileSync(path.join(root, 'process', 'projects.json'), 'utf8')) as { projects: unknown[] };
+    expect(ancestor.projects).toEqual([]);
+    expect(readFileSync(path.join(root, '132', 'sf.json'), 'utf8')).toBe('{"sentinel":4}');
+    expect((await childRegistry.list()).some(p => p.projectId === '132')).toBe(false);
+    const audit = await new FileStorageAdapter(child).readAudit();
+    expect(audit.some(e => e.action === 'project.remove' && String(e.object).includes('projects.json#132'))).toBe(true);
+  });
+
+  it('remove：当前+祖先并存 → 双副本清除（联合视图不再浮现，修复「删除无效」观感）', async () => {
+    const root = makeRoot();
+    const child = mkdtempSync(path.join(root, 'child-'));
+    writeAncestorRegistry(root);
+    const childRegistry = new ProjectRegistry(new FileStorageAdapter(child), new EventBus(), { projectRoot: child });
+    await childRegistry.select('132');
+    expect((await childRegistry.listUnion()).some(p => p.projectId === '132')).toBe(true);
+    await childRegistry.remove('132');
+    expect((await childRegistry.listUnion()).some(p => p.projectId === '132')).toBe(false);
+    const ancestor = JSON.parse(readFileSync(path.join(root, 'process', 'projects.json'), 'utf8')) as { projects: unknown[] };
+    expect(ancestor.projects).toEqual([]);
+  });
+
+  it('remove：全注册表均无条目 → 抛错（保持既有语义）', async () => {
+    const root = makeRoot();
+    const registry = new ProjectRegistry(new FileStorageAdapter(root), new EventBus(), { projectRoot: root });
+    await expect(registry.remove('nope')).rejects.toThrow(ValidationError);
   });
 });
