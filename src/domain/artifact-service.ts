@@ -287,7 +287,16 @@ export class ArtifactService {
     let content: string;
     if (input.recordType === 'requirement' || input.recordType === 'design') {
       // CR-005：真 JSON→MD 转换（读 JSON 文档 → blocks→MD；未迁移工程 MD 兜底经 readDocument）。
-      const document = await this.readDocument(input.id, input.version);
+      // 缺陷修复（2026-12-29 用户 bug 报告：导出 MD internal）：面板传工作项编号（WI-xxx），而本分支
+      // listVersions 按完整产物编号（家族-WI-xxx）匹配——WI 编号命中时回退家族前缀映射
+      // （test-record/acceptance 分支本就用 WI 编号，语义不同，不改）。
+      let artifactId = input.id;
+      const direct = await this.listVersions(artifactId);
+      if (direct === null && /^WI-\d+$/.test(artifactId)) {
+        const family = input.recordType === 'requirement' ? '需求卡' : '设计说明';
+        artifactId = `${family}-${artifactId}`;
+      }
+      const document = await this.readDocument(artifactId, input.version);
       if (document === null) throw new NotFoundError(`artifact ${input.recordType}`, `${input.id}@${input.version}`);
       content = renderDocumentMarkdown(document);
       if (!content.endsWith('\n')) content += '\n';

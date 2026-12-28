@@ -41,7 +41,8 @@ export interface ProjectRegistryOptions {
 }
 
 const PROJECT_FILE = 'process/projects.json';
-const SKELETON_DIRS = [
+/** 工程骨架目录（create 与面板 init-project 共用；routes 层 import 复用）。 */
+export const SKELETON_DIRS = [
   'process/workitems', 'process/changes', 'process/baselines', 'process/stages',
   'process/environment', 'process/artifacts',
   'artifacts/S01', 'artifacts/S02', 'artifacts/S03', 'artifacts/S04', 'artifacts/S05',

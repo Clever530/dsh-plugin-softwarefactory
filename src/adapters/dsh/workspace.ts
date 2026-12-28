@@ -13,6 +13,8 @@ import type { StorageAdapter } from '../../core/storage-interface.js';
 import type { WorkItem } from '../../core/types.js';
 import type { ProjectRecord } from '../../domain/project-registry.js';
 import { MATERIAL_STEP_LABELS, MATERIAL_WHITELIST, type MaterialStep } from '../../domain/material-policy.js';
+import { scanOrphanArtifacts, type OrphanSummary } from '../../domain/orphan-artifacts.js';
+import { selectCurrentWorkItem } from '../../core/current-workitem.js';
 
 export interface WorkspaceAction {
   id: string;
@@ -50,6 +52,8 @@ export interface WorkspaceData {
   project: { projectId: string | null; name: string | null; rootPath: string } | null;
   /** 项目列表（登记表 + 当前项目去重；选择栏数据源）。 */
   projects: ProjectRecord[];
+  /** 未索引已有文档（缺陷①产品加固）：artifacts 有 WI 文档但 process/workitems 无登记的摘要；空=无孤儿。 */
+  unindexed: OrphanSummary[];
   currentStage: string | null;
   /** 模块显示顺序（服务端派生；Client 按此渲染）。 */
   order: Array<WorkspaceModule['id']>;
@@ -109,25 +113,28 @@ function stageState(workItem: WorkItem | undefined, stageId: string): string {
 const STARTED_STATES = new Set(['running', 'confirmed', 'baselined', 'merged']);
 
 /**
- * 六模块派生（设计 §3.7 生命周期；有效期窗口=enabled，窗口外按钮消失——用户指令 2026-12-26）：
- * ① 需求：生成需求有效期=初始聊天→生成需求完成；需求修改=生成需求完成→设计生成开始；查看=生成后。
- * ② 设计：生成设计=需求生成后→设计生成完成；设计修改=设计生成完成→代码生成开始；查看=生成后。
- * ③ 代码：生成代码=设计生成完成→代码生成完成；代码生成结果=生成后（跳转代码目录）；
- *    代码修改=代码生成后始终可用（无失效条件）。
- * ④ 测试：用例生成=代码生成后至验收前（用一次后消失）；用例修改=代码生成后至验收前；
- *    查看/执行/结果=用例生成后；结果与 Run/Evidence 一致。
- * ⑤ 验收：S05 窗口内（体验/接受/放弃/继续修改，四动作独立 REQ-014）。
+ * 六模块派生（设计 §3.7 生命周期；有效期窗口=enabled，窗口外按钮消失——用户指令 2026-12-26；
+ * 出现/修改规则改由生成态驱动——用户指令 2026-12-29）：
+ * ① 需求：查看=生成后；需求修改=需求已生成且设计未生成；生成需求=未生成时。
+ * ② 设计：设计修改=设计已生成且代码未生成；生成设计=需求已生成且设计未生成；卡片可见=上一步（需求）已生成或本步已生成。
+ * ③ 代码：代码修改=代码已生成且测试未生成；生成代码=设计已生成且代码未生成；卡片可见=上一步（设计）已生成或本步已生成。
+ * ④ 测试：用例修改=测试已生成且验收未完成；生成=代码已生成且用例未生成（窗口至验收前）；卡片可见=上一步（代码）已生成或本步已生成。
+ * ⑤ 验收：卡片可见=上一步（测试）已生成或验收已开始；体验/接受/放弃/继续修改=验收已开始且未完成（四动作独立 REQ-014）。
  * ⑥ 变更：工作区新建对话实现变更（恒显；跳转项目工作区新对话）。
  */
 export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<WorkspaceData> {
-  const workItem = input.workItems[input.workItems.length - 1];
   const meta = await input.storage.readJson<Record<string, unknown>>('sf.json').catch(() => null);
+  // 当前工作项选择（用户指令 2026-12-29）：声明清单优先/非 abandoned 最新 updatedAt——视图与阶段对应。
+  const currentWorkItem = selectCurrentWorkItem(
+    input.workItems,
+    Array.isArray(meta?.data?.workItems) ? (meta.data.workItems as string[]) : undefined,
+  ) ?? input.workItems[input.workItems.length - 1];
 
-  const s01State = stageState(workItem, 'S01');
-  const s02State = stageState(workItem, 'S02');
-  const s03State = stageState(workItem, 'S03');
-  const s04State = stageState(workItem, 'S04');
-  const s05State = stageState(workItem, 'S05');
+  const s01State = stageState(currentWorkItem, 'S01');
+  const s02State = stageState(currentWorkItem, 'S02');
+  const s03State = stageState(currentWorkItem, 'S03');
+  const s04State = stageState(currentWorkItem, 'S04');
+  const s05State = stageState(currentWorkItem, 'S05');
   const designStarted = STARTED_STATES.has(s02State);
   const codeStarted = STARTED_STATES.has(s03State);
   const acceptanceDone = s05State === 'merged' || s05State === 'confirmed';
@@ -137,83 +144,88 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
     hasArtifact(input.storage, 'S02', '设计说明'),
     hasArtifact(input.storage, 'S04', '测试'),
   ]);
+  // 缺陷①产品加固：孤儿文档扫描（只读）——面板对「有文档无工作项」如实展示+一键索引入口。
+  const unindexed = await scanOrphanArtifacts(
+    input.storage,
+    new Set(input.workItems.map(workItem => workItem.workItemId)),
+  );
   // 代码生成：S03 阶段确认/冻结（产物在代码目录而非 artifacts/——stageEntry.S03.exit 在 overview 侧消费）。
   const codeGenerated = s03State === 'confirmed' || s03State === 'baselined' || s03State === 'merged';
   const acceptanceStarted = s05State !== 'not-started';
 
   // 显示顺序基础（REQ-034）：当前步骤置顶、未进行隐藏——可见=阶段序 <= 当前序 或 已生成；变更恒显。
   const stageIndex: Record<string, number> = { S01: 0, S02: 1, S03: 2, S04: 3, S05: 4 };
-  const currentStageRaw = (workItem?.stageRefs?.__current as string | undefined) ?? null;
+  const currentStageRaw = (currentWorkItem?.stageRefs?.__current as string | undefined) ?? null;
   const currentStageKey = currentStageRaw && /^S0[1-5]$/.test(currentStageRaw) ? currentStageRaw : 'S01';
   const currentIdx = stageIndex[currentStageKey] ?? 0;
   const visibleByStage = (stageId: string): boolean => (stageIndex[stageId] ?? 99) <= currentIdx;
 
   const modules: WorkspaceModule[] = [];
 
-  // ① 需求生成与审核。
+  // ① 需求生成与审核（用户规则 2026-12-29：修改=本步已生成且下一步未生成）。
   modules.push({
     id: 'requirement',
     label: MODULE_LABELS.requirement,
     visible: visibleByStage('S01') || reqGenerated,
-    state: reqGenerated ? (designStarted ? 'gone' : 'ok') : (s01State === 'not-started' ? 'none' : 'pending'),
+    state: reqGenerated ? (designGenerated ? 'gone' : 'ok') : (s01State === 'not-started' ? 'none' : 'pending'),
     actions: [
       { id: 'req-generate', label: '生成需求', kind: 'generate', enabled: !reqGenerated },
       { id: 'req-view', label: '需求查看', kind: 'view', enabled: reqGenerated, note: '可全部缩放' },
-      { id: 'req-modify', label: '需求修改', kind: 'modify', enabled: reqGenerated && !designStarted },
+      { id: 'req-modify', label: '需求修改', kind: 'modify', enabled: reqGenerated && !designGenerated },
     ],
     note: reqGenerated ? `需求卡已生成（${s01State === 'confirmed' || s01State === 'baselined' ? '已冻结' : '草案'}）` : '根据对话生成需求',
   });
 
-  // ② 设计生成。
+  // ② 设计生成（卡片可见=上一步已生成或本步已生成；修改=本步已生成且代码未生成）。
   modules.push({
     id: 'design',
     label: MODULE_LABELS.design,
-    visible: visibleByStage('S02') || designGenerated,
-    state: designGenerated ? (codeStarted ? 'gone' : 'ok') : (designStarted ? 'pending' : 'none'),
+    visible: visibleByStage('S02') || designGenerated || reqGenerated,
+    state: designGenerated ? (codeGenerated ? 'gone' : 'ok') : (designStarted ? 'pending' : 'none'),
     actions: [
       { id: 'design-generate', label: '生成设计', kind: 'generate', enabled: !designGenerated && reqGenerated },
       { id: 'design-view', label: '设计查看', kind: 'view', enabled: designGenerated, note: '可全部缩放' },
-      { id: 'design-modify', label: '设计修改', kind: 'modify', enabled: designGenerated && !codeStarted },
+      { id: 'design-modify', label: '设计修改', kind: 'modify', enabled: designGenerated && !codeGenerated },
     ],
     note: designGenerated ? `设计说明已生成（${s02State === 'confirmed' || s02State === 'baselined' ? '已冻结' : '草案'}）` : '根据初始对话（需求生成前）与需求生成设计',
   });
 
-  // ③ 代码生成。
+  // ③ 代码生成（卡片可见=上一步已生成或本步已生成；修改=本步已生成且测试未生成——用户规则 2026-12-29 取代「无失效条件」）。
   modules.push({
     id: 'code',
     label: MODULE_LABELS.code,
-    visible: visibleByStage('S03') || codeGenerated,
+    visible: visibleByStage('S03') || codeGenerated || designGenerated,
     state: codeGenerated ? 'ok' : (codeStarted ? 'pending' : 'none'),
     actions: [
       { id: 'code-generate', label: '生成代码', kind: 'generate', enabled: designGenerated && !codeGenerated },
       { id: 'code-view', label: '代码生成结果', kind: 'view', enabled: codeGenerated, note: '跳转代码目录' },
-      { id: 'code-modify', label: '代码修改', kind: 'modify', enabled: codeGenerated, note: '代码生成后始终可用（无失效条件）' },
+      { id: 'code-modify', label: '代码修改', kind: 'modify', enabled: codeGenerated && !testCasesGenerated, note: '代码生成后出现，测试生成后消失（用户规则 2026-12-29）' },
     ],
-    note: codeGenerated ? '代码已生成——修改无失效条件' : '根据设计生成代码',
+    note: codeGenerated ? '代码已生成' : '根据设计生成代码',
   });
 
-  // ④ 测试生成。
+  // ④ 测试生成（卡片可见=上一步已生成或本步已生成；修改=本步已生成且验收未完成——用户规则 2026-12-29）。
   const testWindow = codeGenerated && !acceptanceDone;
   modules.push({
     id: 'test',
     label: MODULE_LABELS.test,
-    visible: visibleByStage('S04') || testCasesGenerated,
+    visible: visibleByStage('S04') || testCasesGenerated || codeGenerated,
     state: testCasesGenerated ? 'ok' : (s04State !== 'not-started' ? 'pending' : 'none'),
     actions: [
       { id: 'test-cases-generate', label: '生成测试用例', kind: 'generate', enabled: testWindow && !testCasesGenerated },
       { id: 'test-cases-view', label: '用例查看', kind: 'view', enabled: testCasesGenerated },
-      { id: 'test-cases-modify', label: '用例修改', kind: 'modify', enabled: testWindow, note: '窗口=代码生成后至验收前' },
+      { id: 'test-cases-modify', label: '用例修改', kind: 'modify', enabled: testCasesGenerated && !acceptanceDone, note: '测试生成后出现，验收完成后消失' },
       { id: 'test-run', label: '进行测试', kind: 'run', enabled: testCasesGenerated },
       { id: 'test-results', label: '测试结果查看', kind: 'view', enabled: testCasesGenerated, note: '与 Run/Evidence 一致' },
     ],
     note: testCasesGenerated ? '测试用例已生成——执行窗口开放' : '根据需求和设计生成测试用例（默认不读代码；放大须用户确认——Q10）',
   });
 
-  // ⑤ 验收确认。
+  // ⑤ 验收确认（卡片可见=上一步已生成或验收已开始）。
   modules.push({
     id: 'acceptance',
     label: MODULE_LABELS.acceptance,
-    visible: visibleByStage('S05') || acceptanceStarted,
+    visible: visibleByStage('S05') || acceptanceStarted || testCasesGenerated,
     state: acceptanceDone ? 'gone' : (acceptanceStarted ? 'pending' : 'none'),
     actions: [
       { id: 'accept-preview', label: '体验', kind: 'accept', enabled: acceptanceStarted && !acceptanceDone },
@@ -259,6 +271,7 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
       }
       : null,
     projects: input.projects,
+    unindexed,
     currentStage: currentStageRaw,
     order,
     modules,

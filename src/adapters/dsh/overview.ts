@@ -19,6 +19,7 @@
  */
 import type { StorageAdapter } from '../../core/storage-interface.js';
 import type { TraceLink, WorkItem, WorkItemState } from '../../core/types.js';
+import { selectCurrentWorkItem } from '../../core/current-workitem.js';
 import { DEFAULT_GRAPH_COLUMNS, graphViewBox, layoutGraphNodes } from './graph-interaction.js';
 // CR-005（REQ-037）：展示辅助函数与 JSON 真源读取共用 domain/artifact-document 单一实现。
 import {
@@ -349,6 +350,8 @@ export function nodeId(kind: string, code: string): string {
 
 export interface GraphDeriveInput {
   workItems: WorkItem[];
+  /** 工程声明清单（sf.json.workItems；当前工作项选择优先——用户指令 2026-12-29）。 */
+  declaredIds?: readonly string[];
   requirementEntries: RequirementEntry[];
   scenarioEntries: ScenarioEntry[];
   designSections: DesignSectionNode[];
@@ -380,7 +383,8 @@ export function deriveGraphData(input: GraphDeriveInput): { nodes: RawNode[]; ed
     edges.push({ from, to, rel, planned: extra?.planned, ink: extra?.ink });
   };
 
-  const workItem = input.workItems[input.workItems.length - 1];
+  // 当前工作项选择（用户指令 2026-12-29）：声明清单优先/非 abandoned 最新 updatedAt——目录序尾部 abandoned 不再决定当前。
+  const workItem = selectCurrentWorkItem(input.workItems, input.declaredIds);
   const wiId = workItem ? nodeId('workitem', workItem.workItemId) : 'wi000';
   if (workItem) {
     nodes.push({
@@ -1043,7 +1047,10 @@ async function readProjectData(storage: StorageAdapter, workItem: WorkItem | und
 
 /** 主入口：组装过程总览只读数据（五模块 + 顶栏 + 状态机横条）。 */
 export async function buildOverview(input: BuildOverviewInput): Promise<OverviewData> {
-  const workItem = input.workItems[input.workItems.length - 1];
+  // 当前工作项选择（用户指令 2026-12-29：顶栏与阶段卡片对应）：声明清单优先，回退非 abandoned 最新 updatedAt。
+  const overviewMeta = await input.storage.readJson<Record<string, unknown>>('sf.json').catch(() => null);
+  const declaredIds = Array.isArray(overviewMeta?.data?.workItems) ? (overviewMeta.data.workItems as string[]) : undefined;
+  const workItem = selectCurrentWorkItem(input.workItems, declaredIds);
   const data = await readProjectData(input.storage, workItem);
 
   const requirementEntries = data.requirement ? parseRequirementEntries(data.requirement.content) : [];
@@ -1073,6 +1080,7 @@ export async function buildOverview(input: BuildOverviewInput): Promise<Overview
 
   const graph = deriveGraphData({
     workItems: input.workItems,
+    declaredIds,
     requirementEntries,
     scenarioEntries,
     designSections: designParsed?.designSections ?? [],

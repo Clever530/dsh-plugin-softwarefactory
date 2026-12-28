@@ -4,11 +4,15 @@
  * GET /sf/overview：过程总览只读聚合（CR-003/REQ-021~025；设计 v1.1 §3.5 宿主只读路由——进程文件读取，写路径不变）；
  * POST /sf/action：用户动作（与 Agent 工具族共享同一领域服务——一操作两调用方，逻辑只实现一次）。
  */
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { DshWebRequest, DshWebResponse, SfSessionAccess } from './context.js';
 import type { SfRuntime } from '../../runtime.js';
 import type { ProjectRecord } from '../../domain/project-registry.js';
+import { projectSlug, SKELETON_DIRS } from '../../domain/project-registry.js';
+import { scanOrphanArtifacts } from '../../domain/orphan-artifacts.js';
+import { selectCurrentWorkItem } from '../../core/current-workitem.js';
 import { buildOverview } from './overview.js';
 import { buildWorkspaceData, deriveDomainsFromTargets, type WorkspaceChangeInfo } from './workspace.js';
 import { handleDispatchStage } from './dispatch.js';
@@ -87,10 +91,12 @@ export function requestRejection(peer?: { principal?: { kind?: string } }): numb
   return peer.principal?.kind === 'owner' ? 0 : 403;
 }
 
-/** 待用户决定的人工节点聚合（state 投影与 overview 待办模块共用）。 */
-async function collectPendingHumanNodes(runtime: SfRuntime): Promise<Array<{ stageId: string; node: string; description: string; kind: 'confirm' }>> {
+/** 待用户决定的人工节点聚合（state 投影与 overview 待办模块共用；onlyWorkItemId 限单工作项——多工作项工程下
+ * 需求提出者视图的动作绑定当前工作项，全量聚合会重复展示同一组节点且确认动作错绑）。 */
+async function collectPendingHumanNodes(runtime: SfRuntime, onlyWorkItemId?: string): Promise<Array<{ stageId: string; node: string; description: string; kind: 'confirm' }>> {
   const pendingHumanNodes: Array<{ stageId: string; node: string; description: string; kind: 'confirm' }> = [];
   for (const workItem of runtime.engine.listWorkItems()) {
+    if (onlyWorkItemId && workItem.workItemId !== onlyWorkItemId) continue;
     for (const stage of runtime.model.stages) {
       // 防御：人工过程记录的工作项文件可能缺 stageStates/stageRefs（dogfooding 实测缺陷）；缺失按未确认处理，不抛错。
       const state = workItem.stageStates?.[stage.stageId];
@@ -111,7 +117,13 @@ async function collectPendingHumanNodes(runtime: SfRuntime): Promise<Array<{ sta
 export async function handleStateRoute(runtime: SfRuntime, res: DshWebResponse): Promise<void> {
   const meta = await runtime.storage.readJson<Record<string, unknown>>('sf.json');
   const workItems = runtime.engine.listWorkItems();
-  const pendingHumanNodes = await collectPendingHumanNodes(runtime);
+  // 2026-12-29 用户报告：多工作项工程下面板「等我决定」重复展示同一组节点——限定到当前工作项；
+  // 当前选择（用户指令 2026-12-29）：声明清单优先/非 abandoned 最新 updatedAt——目录序不再决定当前。
+  const currentWorkItem = selectCurrentWorkItem(
+    workItems,
+    Array.isArray(meta?.data?.workItems) ? (meta.data.workItems as string[]) : undefined,
+  );
+  const pendingHumanNodes = await collectPendingHumanNodes(runtime, currentWorkItem?.workItemId);
   const gates: Array<{ stageId: string; passed: boolean; items: Array<{ id: string; status: string }> }> = [];
   const runs: Array<Record<string, unknown>> = [];
   for (const workItem of workItems) {
@@ -285,6 +297,8 @@ export interface ActionRouteDeps {
   sessionAccess?: SfSessionAccess;
   /** 项目感知运行时解析（dispatch-stage projectId；与 GET ?project= 同语义）。 */
   resolveProjectRuntime?: (projectId: string) => Promise<SfRuntime | null>;
+  /** 工作区感知运行时解析（POST body.ws；与 GET ?ws= 同语义）。 */
+  resolveWorkspaceRuntime?: (ws: string) => Promise<SfRuntime>;
 }
 
 export async function handleActionRoute(
@@ -295,32 +309,34 @@ export async function handleActionRoute(
 ): Promise<void> {
   const action = typeof body.action === 'string' ? body.action : '';
   try {
-    if (action === 'refresh') {
-      stateVersion += 1;
-      json(res, 200, { ok: true, stateVersion });
-      return;
+    // 项目感知（2026-12-29 用户 bug 报告：查看弹窗导出 MD 报 internal）：数据类动作按 ws/projectId 解析目标运行时，
+    // 避免激活项目与主根不一致时错绑主工程根（export-markdown 在 132 根找不到 WI-001 产物抛 NotFound→500 internal）。
+    // 登记类动作（create/select/delete-project）仍固定主运行时（登记表始终在主工程根）。
+    const wsParam = typeof body.ws === 'string' && body.ws ? body.ws : '';
+    const actionProjectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : undefined;
+    let target = runtime;
+    if (wsParam && deps?.resolveWorkspaceRuntime) {
+      target = await deps.resolveWorkspaceRuntime(wsParam);
+    } else if (actionProjectId) {
+      const resolved = deps?.resolveProjectRuntime
+        ? await deps.resolveProjectRuntime(actionProjectId).catch(() => null)
+        : null;
+      if (!resolved) {
+        json(res, 404, { ok: false, error: 'unknown-project', message: `未登记或不可用的项目：${actionProjectId}` });
+        return;
+      }
+      target = resolved;
     }
     if (action === 'dispatch-stage') {
       // 阶段按钮派发（dogfooding 修复 2）：读当前会话对话→按按钮打包落盘 dialogue/→返回新会话播种 prompt。
       // 打包 spec（用户确认 2026-12-27）：S01 原文 JSON；S02/CR 归纳 MD（要素池+澄清+产物组装）；S03/S04/S05 只引用产物。
-      const projectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : undefined;
-      let target = runtime;
-      if (projectId) {
-        const resolved = deps?.resolveProjectRuntime
-          ? await deps.resolveProjectRuntime(projectId).catch(() => null)
-          : null;
-        if (!resolved) {
-          json(res, 404, { ok: false, error: 'unknown-project', message: `未登记或不可用的项目：${projectId}` });
-          return;
-        }
-        target = resolved;
-      }
+      // 目标运行时由顶部 ws/projectId 感知解析统一提供（2026-12-29）。
       const result = await handleDispatchStage(
         target,
         {
           stageId: typeof body.stageId === 'string' ? body.stageId : '',
           workItemId: typeof body.workItemId === 'string' ? body.workItemId : undefined,
-          projectId,
+          projectId: actionProjectId,
         },
         { sessionAccess: deps?.sessionAccess },
       );
@@ -336,7 +352,7 @@ export async function handleActionRoute(
         json(res, 400, { ok: false, error: 'validation', message: 'export-markdown 需要 recordType/id/version/exporter' });
         return;
       }
-      const record = await runtime.artifacts.exportRecordMarkdown({
+      const record = await target.artifacts.exportRecordMarkdown({
         recordType, id, version, exporter,
         outputPath: body.outputPath as string | undefined,
         dialogRef: body.dialogRef as string | undefined,
@@ -353,8 +369,8 @@ export async function handleActionRoute(
         json(res, 400, { ok: false, error: 'validation', message: 'feedback 需要 previewId/workItemId/text/author' });
         return;
       }
-      const workItem = runtime.engine.getWorkItem(workItemId);
-      const result = await runtime.previews.addFeedback({
+      const workItem = target.engine.getWorkItem(workItemId);
+      const result = await target.previews.addFeedback({
         previewId, workItemId, text, author,
         scenarioId: body.scenarioId as string | undefined,
         dialogRef: body.dialogRef as string | undefined,
@@ -371,7 +387,7 @@ export async function handleActionRoute(
         json(res, 400, { ok: false, error: 'validation', message: 'ack-preview 需要 previewId/user' });
         return;
       }
-      await runtime.previews.ackPreview(previewId, user, body.dialogRef as string | undefined);
+      await target.previews.ackPreview(previewId, user, body.dialogRef as string | undefined);
       json(res, 200, { ok: true });
       return;
     }
@@ -385,7 +401,7 @@ export async function handleActionRoute(
         return;
       }
       const decisionId = `DE-${workItemId}-${stageId}-panel-${Date.now().toString(36)}`;
-      await runtime.engine.recordHumanDecision(workItemId, stageId, {
+      await target.engine.recordHumanDecision(workItemId, stageId, {
         decision: 'confirm',
         decisionId,
         decider: user,
@@ -412,7 +428,7 @@ export async function handleActionRoute(
         return;
       }
       const decisionId = `DE-${workItemId}-${stageId}-panel-reject-${Date.now().toString(36)}`;
-      await runtime.engine.recordHumanDecision(workItemId, stageId, {
+      await target.engine.recordHumanDecision(workItemId, stageId, {
         decision: 'reject',
         decisionId,
         decider: user,
@@ -436,14 +452,14 @@ export async function handleActionRoute(
       }
       const prompt = buildSuggestionPrompt({ workItemId, stageId, node, description });
       const ts = new Date().toISOString();
-      await runtime.storage.appendAudit({
+      await target.storage.appendAudit({
         ts, actor: 'sf-adapter', role: 'agent(dsh-adapter)',
         action: AUDIT_ACTIONS.suggestionJump, object: `${workItemId ?? '-'}/${stageId}:${node}`,
         before: '', after: 'prompt-seeded',
         reason: `其他建议跳转：卡片上下文（stage=${stageId}, node=${node}）+「其他建议」框架模板；Client 经 DSH 原生 startSession 跳转（设计 §3.9）`,
         dialogRef: (body.dialogRef as string | undefined) ?? 'panel:requester-view',
       });
-      runtime.eventBus.emit('audit.appended', { action: AUDIT_ACTIONS.suggestionJump, object: `${stageId}:${node}` }, ts);
+      target.eventBus.emit('audit.appended', { action: AUDIT_ACTIONS.suggestionJump, object: `${stageId}:${node}` }, ts);
       json(res, 200, { ok: true, prompt });
       return;
     }
@@ -469,6 +485,92 @@ export async function handleActionRoute(
       json(res, 200, { ok: true, project });
       return;
     }
+    if (action === 'init-project') {
+      // 缺陷②修复（2026-12-29）：面板初始化入口——新机器/未初始化工作区首次使用不依赖对话与机器静态配置：
+      // 指定绝对根创建 sf.json 骨架+审计；已存在幂等返回 existing。客户端随后 DSH 原生跳转工作区（同 create-project 链路）。
+      const rootPath = typeof body.rootPath === 'string' ? body.rootPath.trim() : '';
+      if (!rootPath || !path.isAbsolute(rootPath)) {
+        json(res, 400, { ok: false, error: 'validation', message: 'init-project 需要绝对路径 rootPath' });
+        return;
+      }
+      const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : path.basename(rootPath);
+      let projectId: string;
+      try {
+        projectId = projectSlug(name);
+      } catch (err) {
+        json(res, 400, { ok: false, error: 'validation', message: String(err instanceof Error ? err.message : err) });
+        return;
+      }
+      if (existsSync(path.join(rootPath, 'sf.json'))) {
+        json(res, 200, { ok: true, existing: true, projectId, rootPath });
+        return;
+      }
+      for (const dir of SKELETON_DIRS) mkdirSync(path.join(rootPath, dir.replace(/\//g, path.sep)), { recursive: true });
+      const at = new Date().toISOString();
+      writeFileSync(path.join(rootPath, 'sf.json'), JSON.stringify({
+        schemaVersion: 1,
+        projectId,
+        name,
+        processModel: 'waterfall-5',
+        mode: 'standard',
+        gatePolicy: 'machine-first',
+        projectRoot: rootPath,
+        locale: 'zh',
+        budgetDefaults: {},
+        riskDefaults: 'L2',
+        workItems: [],
+        createdAt: at,
+        updatedAt: at,
+      }, null, 2), 'utf8');
+      appendFileSync(path.join(rootPath, 'process', 'audit.log'), `${JSON.stringify({
+        ts: at,
+        actor: 'sf-adapter',
+        role: 'agent(dsh-adapter)',
+        action: AUDIT_ACTIONS.projectInit,
+        object: projectId,
+        before: '',
+        after: `rootPath=${rootPath}（面板初始化入口）`,
+        reason: '缺陷②修复：面板初始化入口——新机器/未初始化工作区首次使用（不依赖对话与机器静态配置）',
+        dialogRef: (body.dialogRef as string | undefined) ?? 'panel:init',
+      })}\n`, 'utf8');
+      json(res, 200, { ok: true, existing: false, projectId, rootPath });
+      return;
+    }
+    if (action === 'index-artifacts') {
+      // 缺陷①产品加固（2026-12-29）：未索引已有文档一键索引——createWorkItem 仅建立登记；
+      // stageStates/state 保持默认（confirming/not-started），不伪造确认/基线态；后续阶段走正常过程。
+      const projectId = typeof body.projectId === 'string' && body.projectId ? body.projectId : undefined;
+      let target = runtime;
+      if (projectId) {
+        const resolved = deps?.resolveProjectRuntime
+          ? await deps.resolveProjectRuntime(projectId).catch(() => null)
+          : null;
+        if (!resolved) {
+          json(res, 404, { ok: false, error: 'unknown-project', message: `未登记或不可用的项目：${projectId}` });
+          return;
+        }
+        target = resolved;
+      }
+      const indexed = new Set(target.engine.listWorkItems().map(workItem => workItem.workItemId));
+      let orphans = await scanOrphanArtifacts(target.storage, indexed);
+      const only = typeof body.workItemId === 'string' && body.workItemId ? body.workItemId : '';
+      if (only) orphans = orphans.filter(orphan => orphan.workItemId === only);
+      const dialogRef = (body.dialogRef as string | undefined) ?? 'panel:index-artifacts';
+      const indexedIds: string[] = [];
+      for (const orphan of orphans) {
+        await target.engine.createWorkItem({
+          workItemId: orphan.workItemId,
+          title: `${orphan.workItemId} 既有产物索引（历史文档）`,
+          goal: '一键索引 artifacts/ 既有产物（缺陷①产品加固）：仅建立工作项登记，不伪造确认/基线态；后续阶段走正常过程。',
+          scope: orphan.stages.map(stage => `${stage.stage} ${stage.family}×${stage.files}（最新 ${stage.latestVersion}）`),
+          scenarioIds: [],
+          dialogRef,
+        });
+        indexedIds.push(orphan.workItemId);
+      }
+      json(res, 200, { ok: true, indexed: indexedIds });
+      return;
+    }
     if (action === 'delete-project') {
       // 项目删除（2026-12-26 用户缺陷修复：需求提出者视图补删除按钮）：仅注销登记，磁盘文件保留
       // （REQ-017 红线：不删除真实数据；登记表始终在主工程根，故本动作固定走主运行时）。
@@ -484,13 +586,13 @@ export async function handleActionRoute(
     if (action === 'open-code-dir') {
       // 代码生成结果 → 跳转代码目录（用户指令 2026-12-26）：runtime.codeDir（S02 依赖门禁扫描目标，
       // 缺省探测 .worktrees/wi-001-s03/src）→ 项目根兜底；系统文件管理器打开（用户点击触发，留审计）。
-      const codeDir = runtime.codeDir ?? runtime.projectRoot;
+      const codeDir = target.codeDir ?? target.projectRoot;
       if (!existsSync(codeDir)) {
         json(res, 500, { ok: false, error: 'code-dir-missing', message: `代码目录不存在：${codeDir}` });
         return;
       }
       openInFileManager(codeDir);
-      await runtime.storage.appendAudit({
+      await target.storage.appendAudit({
         ts: new Date().toISOString(), actor: 'sf-adapter', role: 'agent(dsh-adapter)',
         action: AUDIT_ACTIONS.openCodeDir, object: codeDir, before: '', after: codeDir,
         reason: '需求提出者工作区「代码生成结果」跳转代码目录（系统文件管理器）', dialogRef: '',
@@ -511,6 +613,7 @@ export async function handleRequest(
   peer?: { principal?: { kind?: string } },
   resolveProjectRuntime?: (projectId: string) => Promise<SfRuntime | null>,
   sessionAccess?: SfSessionAccess,
+  resolveWorkspaceRuntime?: (ws: string) => Promise<SfRuntime>,
 ): Promise<void> {
   const rejection = requestRejection(peer);
   if (rejection !== 0) {
@@ -524,8 +627,13 @@ export async function handleRequest(
   // 共用当前激活项目；未知或不可用项目如实 404（不静默回退主工程，避免「内容还是 SF 的」类错位）。
   let runtime = await runtimePromise;
   if (method === 'GET') {
+    // 缺陷②/①修复（2026-12-29）：工作区感知优先——客户端经 ?ws= 携带当前工作区路径；
+    // ws 下无 sf.json 亦按该根 runtime 派生（initialized=false → 面板初始化卡），不静默回退主工程错位。
+    const wsParam = url.searchParams.get('ws') ?? '';
     const projectId = url.searchParams.get('project') ?? '';
-    if (projectId) {
+    if (wsParam && resolveWorkspaceRuntime) {
+      runtime = await resolveWorkspaceRuntime(wsParam);
+    } else if (projectId) {
       const resolved = resolveProjectRuntime
         ? await resolveProjectRuntime(projectId).catch(() => null)
         : null;
@@ -560,7 +668,7 @@ export async function handleRequest(
   }
   if (method === 'POST' && path === '/action') {
     const body = await readBody(req);
-    await handleActionRoute(runtime, body, res, { sessionAccess, resolveProjectRuntime });
+    await handleActionRoute(runtime, body, res, { sessionAccess, resolveProjectRuntime, resolveWorkspaceRuntime });
     return;
   }
   json(res, 404, { ok: false, error: 'not-found', message: `${method} ${path}` });

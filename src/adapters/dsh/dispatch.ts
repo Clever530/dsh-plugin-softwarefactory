@@ -15,6 +15,7 @@ import type { SfRuntime } from '../../runtime.js';
 import type { SfLiveSession, SfSessionAccess, SfTranscriptMessage } from './context.js';
 import { DialogueKit, type ClarificationItem, type ElementPoolItem } from '../../executors/dialogue-kit.js';
 import { AUDIT_ACTIONS } from '../../core/storage-interface.js';
+import { selectCurrentWorkItem } from '../../core/current-workitem.js';
 
 export const DISPATCH_STAGE_IDS = ['S01', 'S02', 'S03', 'S04', 'S05', 'CR'] as const;
 export type DispatchStageId = (typeof DISPATCH_STAGE_IDS)[number];
@@ -461,10 +462,10 @@ export async function handleDispatchStage(
   const now = deps?.now ?? (() => new Date().toISOString());
   const capturedAt = now();
 
-  // 工作项解析：显式指定 > 最近工作项 > 无（如实用占位 id——prompt 指示新会话先建工作项）。
+  // 工作项解析：显式指定 > 当前工作项（声明清单优先/非 abandoned 最新 updatedAt——用户指令 2026-12-29）> 无（如实占位）。
   const workItems = runtime.engine.listWorkItems();
   const explicit = typeof input.workItemId === 'string' ? input.workItemId.trim() : '';
-  const workItemId = explicit || workItems[workItems.length - 1]?.workItemId || 'no-workitem';
+  const workItemId = explicit || selectCurrentWorkItem(workItems)?.workItemId || 'no-workitem';
 
   const kit = new DialogueKit(runtime.storage);
   const [elements, clarifications] = await Promise.all([
