@@ -167,18 +167,6 @@ describe('Host 路由（/sf）', () => {
     expect(Array.isArray(body.gaps)).toBe(true);
   });
 
-  it('POST /sf/action refresh：stateVersion 递增（字段/语义变化 bump）', async () => {
-    const { runtime } = await makeRuntime();
-    const before = fakeResponse();
-    await handleStateRoute(runtime, before);
-    const beforeVersion = (JSON.parse(before.body) as { stateVersion: number }).stateVersion;
-    const res = fakeResponse();
-    await handleActionRoute(runtime, { action: 'refresh' }, res);
-    const after = JSON.parse(res.body) as { ok: boolean; stateVersion: number };
-    expect(after.ok).toBe(true);
-    expect(after.stateVersion).toBe(beforeVersion + 1);
-  });
-
   it('POST /sf/action 未知动作 → 404 结构化', async () => {
     const { runtime } = await makeRuntime();
     const res = fakeResponse();

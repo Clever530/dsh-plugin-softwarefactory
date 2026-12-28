@@ -38,7 +38,7 @@ export const SF_REQUESTER_PERSONA = [
   '当用户要求生成某阶段产物时，按对应阶段执行器规则产出（需求卡/设计说明/测试用例…），并经人工节点交用户确认。',
 ].join('\n');
 
-/** 工程根解析：行 config → 环境变量 SF_PROJECT_ROOT → cwd 向上找 sf.json（找不到即如实报错）。 */
+/** 工程根解析：行 config → 环境变量 SF_PROJECT_ROOT → cwd 向上找 sf.json（未命中回退宿主 cwd，缺陷②修复）。 */
 export function resolveProjectRoot(config?: SfPluginConfig): string {
   const fromConfig = config?.projectRoot;
   if (fromConfig && existsSync(fromConfig)) return fromConfig;
@@ -51,7 +51,11 @@ export function resolveProjectRoot(config?: SfPluginConfig): string {
     if (parent === dir) break;
     dir = parent;
   }
-  throw new Error('sf: 工程根未找到（config.projectRoot / 环境变量 SF_PROJECT_ROOT / cwd 向上查找 sf.json 均未命中）');
+  // 缺陷②修复（2026-12-29 用户 bug 报告：新机器安装后完全无法使用）：未命中不再抛错致激活失败——
+  // 回退宿主 cwd 作主根（通常无 sf.json → 面板如实显示未初始化并提供初始化入口卡），
+  // 工具侧仍走会话感知链（CR-006）；新机器首次使用由面板初始化入口接管，不再依赖机器静态配置。
+  console.warn('sf: 工程根未找到（config.projectRoot / SF_PROJECT_ROOT / cwd 向上查找均未命中）——回退宿主 cwd，面板将提供初始化入口');
+  return process.cwd();
 }
 
 /** CR-006：自 startDir 向上查找 sf.json（≤maxDepth 级；目录不存在或未命中返回 undefined——调用方按链回退）。 */
@@ -166,6 +170,9 @@ export function apply(ctx: DshPluginContext, config?: SfPluginConfig): void {
     if (!existsSync(path.join(root, 'sf.json'))) return null;
     return runtimeForRoot(root);
   };
+  // 缺陷②修复（2026-12-29）：工作区感知——客户端经 ?ws= 携带当前工作区路径；runtime 按根缓存复用；
+  // ws 下无 sf.json 亦返回该根 runtime（initialized=false → 面板初始化卡），不再静默回退主工程造成错位。
+  const resolveWorkspaceRuntime = async (ws: string): Promise<SfRuntime> => runtimeForRoot(path.resolve(ws));
   const effect = ctx.effect ?? ((fn: () => void | (() => void)) => { fn(); });
 
   // 会话读取（dispatch-stage 对话打包；cordis_inspect 2026-12-27 核证 sessions.list()/Session.header/deriveMessages）。
@@ -271,7 +278,7 @@ export function apply(ctx: DshPluginContext, config?: SfPluginConfig): void {
       kind: 'prefix',
       path: '/sf',
       auth: 'required',
-      handler: (req, res, peer) => handleRequest(runtimePromise, req, res, peer, resolveProjectRuntime, sessionAccess),
+      handler: (req, res, peer) => handleRequest(runtimePromise, req, res, peer, resolveProjectRuntime, sessionAccess, resolveWorkspaceRuntime),
     });
     return () => {
       unsubscribe?.();

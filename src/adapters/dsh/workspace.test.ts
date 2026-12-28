@@ -76,9 +76,11 @@ describe('buildWorkspaceData 生命周期派生（设计 §3.7）', () => {
     // 需求：产物已生成+设计已开始 → 生成入口消失（gone）。
     expect(byId.requirement?.state).toBe('gone');
     expect(byId.requirement?.actions.find(a => a.id === 'req-modify')?.enabled).toBe(false);
-    // 代码：S03 running → pending；设计修改入口=代码已开始 → 消失。
+    // 代码：S03 running → pending；卡片可见（上一步设计已生成）。
+    // 用户规则 2026-12-29：设计修改=设计已生成且代码未生成 → 出现（取代旧「代码已开始即消失」）。
     expect(byId.code?.state).toBe('pending');
-    expect(byId.design?.actions.find(a => a.id === 'design-modify')?.enabled).toBe(false);
+    expect(byId.code?.visible).toBe(true);
+    expect(byId.design?.actions.find(a => a.id === 'design-modify')?.enabled).toBe(true);
     // 测试/验收未进行 → 隐藏。
     expect(byId.test?.visible).toBe(false);
     expect(byId.acceptance?.visible).toBe(false);

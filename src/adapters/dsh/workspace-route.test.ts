@@ -11,6 +11,7 @@ import { FileStorageAdapter } from '../../storage/file-storage.js';
 import type { ProjectRecord } from '../../domain/project-registry.js';
 import type { SfRuntime } from '../../runtime.js';
 import { handleWorkspaceRoute } from './routes.js';
+import { handleActionRoute } from './routes.js';
 
 const tempRoots: string[] = [];
 
@@ -110,5 +111,50 @@ describe('handleWorkspaceRoute 项目列表（缺陷修复 2/3）', () => {
     const captured = read();
     expect(captured.status).toBe(200);
     expect((captured.body.projects as Array<Record<string, unknown>>).map(item => item.projectId)).toEqual(['gamma']);
+  });
+});
+
+/** 动作路由最小夹具：artifacts/exportRecordMarkdown 记录调用方根标识。 */
+function stubRuntime(tag: string, log: string[]): SfRuntime {
+  return {
+    engine: { listWorkItems: () => [], getWorkItem: () => undefined, recordHumanDecision: async () => undefined },
+    changes: { list: async () => [] },
+    storage: { appendAudit: async () => undefined },
+    artifacts: { exportRecordMarkdown: async () => { log.push(tag); return { ok: true }; } },
+    previews: { ackPreview: async () => undefined },
+    eventBus: { emit: () => undefined },
+    codeDir: undefined,
+    projectRoot: `/${tag}`,
+  } as unknown as SfRuntime;
+}
+
+describe('handleActionRoute 项目感知（2026-12-29 导出 MD internal 修复）', () => {
+  it('export-markdown 按 body.ws 解析目标运行时（不错绑主根）', async () => {
+    const log: string[] = [];
+    const primary = stubRuntime('primary', log);
+    const target = stubRuntime('target', log);
+    const [res, read] = fakeResponse();
+    await handleActionRoute(
+      primary,
+      { action: 'export-markdown', recordType: 'design', id: 'WI-001', version: 'v0.1', exporter: 'x', ws: 'E:/elsewhere' },
+      res,
+      { resolveWorkspaceRuntime: async () => target },
+    );
+    expect(read().status).toBe(200);
+    expect(log).toEqual(['target']);
+  });
+
+  it('无 ws/projectId 时回退主运行时', async () => {
+    const log: string[] = [];
+    const primary = stubRuntime('primary', log);
+    const [res, read] = fakeResponse();
+    await handleActionRoute(
+      primary,
+      { action: 'export-markdown', recordType: 'design', id: 'WI-001', version: 'v0.1', exporter: 'x' },
+      res,
+      {},
+    );
+    expect(read().status).toBe(200);
+    expect(log).toEqual(['primary']);
   });
 });
