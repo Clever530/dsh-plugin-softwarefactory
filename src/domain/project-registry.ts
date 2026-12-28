@@ -7,7 +7,7 @@
  * 只登记不越权：create 的 rootPath 必须位于当前工程根之下（设计「工作区根下创建项目目录」）。
  */
 import path from 'node:path';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { StorageAdapter } from '../core/storage-interface.js';
 import { AUDIT_ACTIONS } from '../core/storage-interface.js';
 import { EventBus } from '../core/events.js';
@@ -251,15 +251,29 @@ export class ProjectRegistry {
     return { project: record, created: true };
   }
 
-  /** 项目选择（服务端半）：更新 lastOpenedAt + 审计；工作区/会话切换由客户端 DSH 原生完成。 */
+  /**
+   * 项目选择（服务端半）：更新 lastOpenedAt + 审计；工作区/会话切换由客户端 DSH 原生完成（设计 §3.7）。
+   * 缺陷③修复（conv:2026-12-28T20:22 用户报告：联合视图条目无法选择/删除）：select 原只读当前根注册表 →
+   * 仅存于祖先注册表的条目（联合视图可见）抛 unknown project。现：仅祖先注册表条目复制登记进当前注册表
+   * （指向语义，同 create 同名关联先例）后可选；不触碰祖先注册表与磁盘数据。
+   */
   async select(projectId: string, dialogRef?: string): Promise<ProjectRecord> {
     const projects = await this.list();
-    const record = projects.find(item => item.projectId === projectId);
-    if (!record) throw new ValidationError([`ProjectRegistry.select: unknown project ${projectId}`]);
-    const before = record.lastOpenedAt;
-    record.lastOpenedAt = this.now();
-    await this.write(projects);
-    await this.audit(AUDIT_ACTIONS.projectSelect, projectId, `lastOpenedAt=${before}`, `lastOpenedAt=${record.lastOpenedAt}`, '项目选择：客户端切换工作区与会话（设计 §3.7）', dialogRef);
+    let record = projects.find(item => item.projectId === projectId);
+    if (record) {
+      const before = record.lastOpenedAt;
+      record.lastOpenedAt = this.now();
+      await this.write(projects);
+      await this.audit(AUDIT_ACTIONS.projectSelect, projectId, `lastOpenedAt=${before}`, `lastOpenedAt=${record.lastOpenedAt}`, '项目选择：客户端切换工作区与会话（设计 §3.7）', dialogRef);
+      this.eventBus.emit('project.selected', { projectId }, record.lastOpenedAt);
+      return record;
+    }
+    const union = await this.listUnion();
+    const existing = union.find(item => item.projectId === projectId);
+    if (!existing) throw new ValidationError([`ProjectRegistry.select: unknown project ${projectId}`]);
+    record = { ...existing, lastOpenedAt: this.now() };
+    await this.write([...projects, record]);
+    await this.audit(AUDIT_ACTIONS.projectSelect, projectId, `仅祖先注册表 rootPath=${existing.rootPath}`, `复制登记进当前注册表（指向）rootPath=${record.rootPath}`, '缺陷③修复：联合视图条目选择=复制登记指向（同 create 同名关联语义；conv:2026-12-28T20:22 用户报告）', dialogRef);
     this.eventBus.emit('project.selected', { projectId }, record.lastOpenedAt);
     return record;
   }
@@ -268,17 +282,52 @@ export class ProjectRegistry {
    * 项目删除（仅注销登记）：从登记表移除记录 + 审计；磁盘文件保留。
    * 红线约束（REQ-017）：删除真实数据须显式授权——本方法只移除登记，不触碰项目目录；
    * 目录清理须用户在文件系统另行操作（客户端确认文案如实说明）。
+   * 缺陷③修复（conv:2026-12-28T20:22 用户报告）：联合视图条目可能仅存于祖先注册表（或当前+祖先并存）——
+   * 仅注销当前注册表会让祖先副本经联合视图重新浮现（「删除无效」观感）。注销范围=当前+直接父根注册表中
+   * 该 projectId 的全部副本（仅注销登记，REQ-017；父根经 fs 直写，同 listUnion 父根读取路径，原子写 temp+rename）。
    */
   async remove(projectId: string, dialogRef?: string): Promise<void> {
     const projects = await this.list();
     const record = projects.find(item => item.projectId === projectId);
-    if (!record) throw new ValidationError([`ProjectRegistry.remove: unknown project ${projectId}`]);
-    await this.write(projects.filter(item => item.projectId !== projectId));
-    await this.audit(
-      AUDIT_ACTIONS.projectRemove, projectId,
-      `name=${record.name} rootPath=${record.rootPath}`, '已注销登记（磁盘文件保留）',
-      '需求提出者工作区删除项目：仅移除登记记录，项目目录保留（REQ-017 红线：不删除真实数据）', dialogRef,
-    );
+    if (record) {
+      await this.write(projects.filter(item => item.projectId !== projectId));
+      await this.audit(
+        AUDIT_ACTIONS.projectRemove, projectId,
+        `name=${record.name} rootPath=${record.rootPath}`, '已注销登记（当前注册表；磁盘文件保留）',
+        '需求提出者工作区删除项目：仅移除登记记录，项目目录保留（REQ-017 红线：不删除真实数据）', dialogRef,
+      );
+    }
+    const removedAncestor = await this.removeAncestorRecord(projectId, dialogRef);
+    if (!record && !removedAncestor) throw new ValidationError([`ProjectRegistry.remove: unknown project ${projectId}`]);
     this.eventBus.emit('project.removed', { projectId }, this.now());
+  }
+
+  /**
+   * 缺陷③修复辅助：注销直接父根注册表中的 projectId 副本（仅注销登记，磁盘保留，REQ-017）。
+   * 父根经 fs 读写（storage rooted at 当前工程根，不可跨根——同 listUnion 约束）；缺失/损坏防御式降级返回 false。
+   */
+  private async removeAncestorRecord(projectId: string, dialogRef?: string): Promise<boolean> {
+    if (!this.projectRoot) return false;
+    const dir = path.dirname(path.resolve(this.projectRoot));
+    const file = path.join(dir, 'process', 'projects.json');
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as ProjectsFile;
+      if (!Array.isArray(parsed.projects)) return false;
+      const target = parsed.projects.find(item => item.projectId === projectId);
+      if (!target) return false;
+      parsed.projects = parsed.projects.filter(item => item.projectId !== projectId);
+      parsed.updatedAt = this.now();
+      const tmp = `${file}.tmp`;
+      writeFileSync(tmp, JSON.stringify(parsed, null, 2), 'utf8');
+      renameSync(tmp, file);
+      await this.audit(
+        AUDIT_ACTIONS.projectRemove, `${dir}/process/projects.json#${projectId}`,
+        `name=${target.name} rootPath=${target.rootPath}`, '已注销登记（祖先注册表；磁盘文件保留）',
+        '缺陷③修复：联合视图条目删除=注销所在注册表副本（仅登记，REQ-017；conv:2026-12-28T20:22 用户报告）', dialogRef,
+      );
+      return true;
+    } catch {
+      return false; // 父注册表缺失/损坏/不可写：防御式降级（同 listUnion），调用方按未登记路径处理
+    }
   }
 }
