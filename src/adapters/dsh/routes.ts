@@ -197,7 +197,14 @@ export async function handleStateRoute(runtime: SfRuntime, res: DshWebResponse):
 export async function handleOverviewRoute(runtime: SfRuntime, res: DshWebResponse): Promise<void> {
   try {
     const workItems = runtime.engine.listWorkItems();
-    const pendingHumanNodes = await collectPendingHumanNodes(runtime);
+    // 2026-12-30 用户报告（工程视图待办重复）：overview 待办模块与 state 投影共用人工节点聚合——
+    // 同样限定当前工作项（全量聚合会按未确认工作项重复展示同一组节点；同 state 路由 2026-12-29 修复注释）。
+    const meta = await runtime.storage.readJson<Record<string, unknown>>('sf.json').catch(() => null);
+    const currentWorkItem = selectCurrentWorkItem(
+      workItems,
+      Array.isArray(meta?.data?.workItems) ? (meta.data.workItems as string[]) : undefined,
+    );
+    const pendingHumanNodes = await collectPendingHumanNodes(runtime, currentWorkItem?.workItemId);
     const traceLinks = await runtime.traces.query().catch(() => []);
     const opinions = await runtime.reviews.listOpinions().catch(() => []);
     const overview = await buildOverview({
