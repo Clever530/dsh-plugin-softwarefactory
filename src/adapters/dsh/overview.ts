@@ -1023,7 +1023,9 @@ async function readProjectData(storage: StorageAdapter, workItem: WorkItem | und
     const names = await storage.listDir('process/changes').catch(() => [] as string[]);
     const result: Array<Record<string, unknown>> = [];
     for (const name of names) {
-      if (!name.endsWith('.json')) continue;
+      // 2026-12-30 用户报告（工程视图待办重复）：CR-NNN-approval/impact/execution/migration 等子记录文件
+      // 不是主变更记录——进入 crFiles 会被渲染成重复的「CR-NNN（state=—）」与无 crId 的「CR-?」待办；只取主记录。
+      if (!/^CR-\d{3}\.json$/.test(name)) continue;
       const loaded = await storage.readJson<Record<string, unknown>>(`process/changes/${name}`).catch(() => null);
       if (loaded?.data) result.push(loaded.data);
     }

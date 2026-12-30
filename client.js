@@ -163,6 +163,14 @@ window.__ModuleLoader__.load({
         wsInitPick: '选择目录初始化…',
         wsInitNamePlaceholder: '项目名（默认取目录名）',
         wsInitDone: '已初始化：',
+        ovTodoExpandAll: '展开全部',
+        ovTodoCollapseAll: '收起全部',
+        ovTodoPillHint: '点击分组查看明细',
+        ovStageDetailToggle: '阶段与环境详情',
+        ovDiffExpandAll: '展开全部演进',
+        ovDiffCollapse: '仅看最近',
+        wsMatrixExpand: '展开详情',
+        wsMatrixCollapse: '收起',
       },
       en: {
         panel: 'Software Factory',
@@ -301,6 +309,14 @@ window.__ModuleLoader__.load({
         wsInitPick: 'Choose directory…',
         wsInitNamePlaceholder: 'Project name (defaults to directory name)',
         wsInitDone: 'Initialized: ',
+        ovTodoExpandAll: 'Expand all',
+        ovTodoCollapseAll: 'Collapse all',
+        ovTodoPillHint: 'Click a group for details',
+        ovStageDetailToggle: 'Stage & env details',
+        ovDiffExpandAll: 'Show all diffs',
+        ovDiffCollapse: 'Show recent',
+        wsMatrixExpand: 'Expand',
+        wsMatrixCollapse: 'Collapse',
       },
     };
 
@@ -382,242 +398,406 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = [
-      '.sf-root { display:flex; flex-direction:column; gap:10px; height:100%; overflow:auto;',
-      '  padding:12px; font-size:13px; color:var(--dsw-alias-text-primary, inherit); }',
-      '.sf-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }',
-      '.sf-title { font-weight:600; font-size:14px; }',
-      '.sf-toggle { display:inline-flex; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4));',
-      '  border-radius:8px; overflow:hidden; }',
-      '.sf-toggle button { padding:4px 10px; border:0; cursor:pointer; font-size:12px;',
-      '  background:transparent; color:inherit; }',
-      '.sf-toggle button[data-active="1"] { background:var(--dsw-alias-bg-active, rgba(128,128,128,.25)); }',
-      '.sf-sec { border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3));',
-      '  border-radius:10px; padding:8px 10px; }',
-      '.sf-sec h4 { margin:0 0 6px; font-size:12px; opacity:.75; font-weight:600; }',
-      '.sf-row { display:flex; gap:6px; align-items:baseline; flex-wrap:wrap; padding:2px 0; }',
-      '.sf-chip { display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px;',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4)); }',
-      '.sf-chip[data-ok="1"] { border-color:rgba(52,211,153,.7); }',
-      '.sf-chip[data-ok="0"] { border-color:rgba(248,113,113,.7); }',
-      '.sf-btn { padding:3px 10px; border-radius:8px; cursor:pointer; font-size:12px;',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4));',
-      '  background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.12)); color:inherit; }',
-      '.sf-input { width:100%; box-sizing:border-box; border-radius:8px; padding:6px;',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4));',
-      '  background:transparent; color:inherit; resize:vertical; min-height:48px; }',
-      '.sf-dim { opacity:.65; }',
-      '.sf-err { color:rgb(248,113,113); }',
-      // ===== 过程总览（v0.6 定稿布局；主题自适应：表面/边框用宿主令牌，强调色保留定稿色相；与基础类冲突者以 .sf-ov 作用域覆盖） =====
+      // ===== Linear Porcelain 浅色瓷白 & 深色曜石双套 Design Tokens（严禁月牙边 · 去三层套框） =====
+      '.sf-root {',
+      '  --sf-bg: #fbfbfd; --sf-bg-subtle: #f3f5f9; --sf-surface: #ffffff; --sf-surface-hover: #f7f8fc;',
+      '  --sf-border: #e5e8ef; --sf-border-strong: #cfd5e2; --sf-divider: #eef0f5;',
+      '  --sf-text: #11141c; --sf-text-2: #4b5466; --sf-muted: #7c8599;',
+      '  --sf-accent: #3b5bdb; --sf-accent-fg: #ffffff; --sf-accent-soft: rgba(59,91,219,.085); --sf-accent-line: rgba(59,91,219,.34);',
+      '  --sf-ok: #0f7b4c; --sf-ok-soft: rgba(15,123,76,.09);',
+      '  --sf-warn: #c2610c; --sf-warn-soft: rgba(194,97,12,.09);',
+      '  --sf-danger: #d13438; --sf-danger-soft: rgba(209,52,56,.09);',
+      '  --sf-shadow: 0 1px 2px rgba(16,24,40,.035); --sf-shadow-elev: 0 3px 10px rgba(16,24,40,.06);',
+      '  --sf-r: 9px; --sf-rb: 6px;',
+      '  display:flex; flex-direction:column; gap:12px; height:100%; overflow:auto; box-sizing:border-box;',
+      '  padding:14px 16px 20px; font-size:13px; line-height:1.5;',
+      '  background:var(--sf-bg); color:var(--sf-text);',
+      '  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Inter",sans-serif;',
+      '  -webkit-font-smoothing:antialiased; }',
+      '.sf-root[data-sf-theme="dark"] {',
+      '  --sf-bg: #101115; --sf-bg-subtle: #181a22; --sf-surface: #15171e; --sf-surface-hover: #1d202a;',
+      '  --sf-border: rgba(255,255,255,.085); --sf-border-strong: rgba(255,255,255,.16); --sf-divider: rgba(255,255,255,.06);',
+      '  --sf-text: #f1f3f8; --sf-text-2: #a9b2c4; --sf-muted: #737d91;',
+      '  --sf-accent: #6b8eff; --sf-accent-fg: #0b1020; --sf-accent-soft: rgba(107,142,255,.14); --sf-accent-line: rgba(107,142,255,.42);',
+      '  --sf-ok: #3dd68c; --sf-ok-soft: rgba(61,214,140,.13);',
+      '  --sf-warn: #f2b441; --sf-warn-soft: rgba(242,180,65,.14);',
+      '  --sf-danger: #f87171; --sf-danger-soft: rgba(248,113,113,.14);',
+      '  --sf-shadow: inset 0 1px 0 rgba(255,255,255,.04); --sf-shadow-elev: inset 0 1px 0 rgba(255,255,255,.07), 0 6px 20px rgba(0,0,0,.3); }',
+      '.sf-root *, .sf-root *::before, .sf-root *::after { box-sizing:border-box; }',
+      // 顶栏
+      '.sf-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;',
+      '  padding:10px 14px; margin:-14px -16px 2px; background:var(--sf-surface); border-bottom:1px solid var(--sf-border); }',
+      '.sf-head-left { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }',
+      '.sf-logo-sm { width:24px; height:24px; border-radius:6px; background:var(--sf-accent-soft); color:var(--sf-accent);',
+      '  display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }',
+      '.sf-title { font-weight:700; font-size:13.5px; letter-spacing:-.01em; color:var(--sf-text); }',
+      '.sf-toggle { display:inline-flex; padding:2px; gap:2px; background:var(--sf-bg-subtle);',
+      '  border:1px solid var(--sf-border); border-radius:7px; }',
+      '.sf-toggle button { padding:4px 11px; border:0; border-radius:5px; cursor:pointer; font-size:12px;',
+      '  font-weight:600; background:transparent; color:var(--sf-muted); transition:all .13s; }',
+      '.sf-toggle button:hover { color:var(--sf-text); }',
+      '.sf-toggle button[data-active="1"] { background:var(--sf-surface); color:var(--sf-text);',
+      '  box-shadow:0 1px 2px rgba(0,0,0,.08); }',
+      // 独立垂直短竖标（放在标题左端，不触碰卡片圆角，彻底消除月牙边）
+      '.sf-vbar { width:3px; height:14px; border-radius:99px; background:var(--sf-accent); display:inline-block; flex-shrink:0; }',
+      '.sf-vbar-warn { background:var(--sf-warn); }',
+      '.sf-vbar-ok { background:var(--sf-ok); }',
+      // 通用卡片与原子
+      '.sf-sec { background:var(--sf-surface); border:1px solid var(--sf-border); border-radius:var(--sf-r);',
+      '  padding:12px 14px; box-shadow:var(--sf-shadow); }',
+      '.sf-sec h4 { margin:0 0 8px; font-size:12.5px; font-weight:700; color:var(--sf-text); }',
+      '.sf-row { display:flex; gap:7px; align-items:center; flex-wrap:wrap; padding:3px 0; }',
+      '.sf-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; font-size:11px;',
+      '  font-weight:600; background:var(--sf-bg-subtle); color:var(--sf-text-2); border:1px solid transparent; white-space:nowrap; }',
+      '.sf-chip[data-ok="1"] { background:var(--sf-ok-soft); color:var(--sf-ok); }',
+      '.sf-chip[data-ok="0"] { background:var(--sf-danger-soft); color:var(--sf-danger); }',
+      '.sf-chip[data-kind="state"] { background:var(--sf-accent-soft); color:var(--sf-accent); }',
+      '.sf-chip[data-kind="warn"] { background:var(--sf-warn-soft); color:var(--sf-warn); }',
+      '.sf-chip[data-kind="ok"] { background:var(--sf-ok-soft); color:var(--sf-ok); }',
+      // 按钮分级（默认中性 / 主色 / 确认绿 / 克制警示 / 幽灵）
+      '.sf-btn { display:inline-flex; align-items:center; justify-content:center; gap:4px; padding:4.5px 10px;',
+      '  border-radius:var(--sf-rb); cursor:pointer; font-size:12px; font-weight:550; font-family:inherit;',
+      '  border:1px solid var(--sf-border-strong); background:var(--sf-surface); color:var(--sf-text);',
+      '  white-space:nowrap; transition:all .13s ease; }',
+      '.sf-btn:hover:not(:disabled) { background:var(--sf-surface-hover); border-color:var(--sf-accent-line); }',
+      '.sf-btn:disabled { opacity:.48; cursor:default; }',
+      '.sf-btn.active { background:var(--sf-accent-soft); border-color:var(--sf-accent-line); color:var(--sf-accent); font-weight:600; }',
+      '.sf-btn-pri { background:var(--sf-accent); border-color:var(--sf-accent); color:var(--sf-accent-fg); font-weight:600; }',
+      '.sf-btn-pri:hover:not(:disabled) { background:var(--sf-accent); filter:brightness(1.07); color:var(--sf-accent-fg); }',
+      '.sf-btn-ok { background:var(--sf-ok); border-color:var(--sf-ok); color:#fff; font-weight:600; }',
+      '.sf-btn-ok:hover:not(:disabled) { background:var(--sf-ok); filter:brightness(1.07); color:#fff; }',
+      '.sf-btn-ghost { background:transparent; border-color:transparent; color:var(--sf-text-2); padding:4px 8px; }',
+      '.sf-btn-ghost:hover:not(:disabled) { background:var(--sf-bg-subtle); border-color:transparent; color:var(--sf-text); }',
+      '.sf-btn-danger-sub { background:transparent; border-color:var(--sf-border-strong); color:var(--sf-text-2); }',
+      '.sf-btn-danger-sub:hover:not(:disabled), .sf-btn-danger-on { color:var(--sf-danger); background:var(--sf-danger-soft);',
+      '  border-color:color-mix(in srgb, var(--sf-danger) 42%, transparent); }',
+      '.sf-btn-danger-solid { background:var(--sf-danger); border-color:var(--sf-danger); color:#fff; font-weight:600; }',
+      '.sf-btn-danger-solid:hover:not(:disabled) { background:var(--sf-danger); filter:brightness(1.07); color:#fff; }',
+      '.sf-btn-sm { padding:3.5px 8.5px; font-size:11.5px; }',
+      '.sf-input { width:100%; border-radius:var(--sf-rb); padding:7px 9px; font-size:12px; font-family:inherit;',
+      '  border:1px solid var(--sf-border-strong); background:var(--sf-surface); color:var(--sf-text);',
+      '  resize:vertical; min-height:54px; outline:none; transition:border-color .13s; }',
+      '.sf-input:focus { border-color:var(--sf-accent); }',
+      '.sf-dim { color:var(--sf-muted); }',
+      '.sf-err { color:var(--sf-danger); font-weight:600; }',
+      // ===== 过程总览（Linear Porcelain 减负版 · 移除冗余当前阶段 Tab · 分组胶囊待办） =====
       '.sf-ov { display:flex; flex-direction:column; gap:12px; }',
-      '.sf-ov .sf-btn { border-radius:6px; font-family:inherit; padding:3px 10px; }',
-      '.sf-ov .sf-btn.active { background:rgba(37,99,235,.15); border-color:rgba(37,99,235,.5); color:#3b82f6; font-weight:600; }',
-      '.sf-ov .sf-btn:disabled { opacity:.5; cursor:default; }',
-      '.sf-card { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:14px 18px; }',
-      '.sf-topbar { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }',
-      '.sf-brand { display:flex; align-items:center; gap:12px; }',
-      '.sf-logo { width:42px; height:42px; border-radius:10px; background:linear-gradient(135deg,#2563eb,#7c3aed);',
-      '  color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:16px; letter-spacing:.5px; flex-shrink:0; }',
-      '.sf-title-lg { font-size:17px; font-weight:700; }',
-      '.sf-subtitle { font-size:12px; opacity:.6; }',
-      '.sf-chips { display:flex; gap:6px; flex-wrap:wrap; }',
-      '.sf-ov .sf-chip { font-size:12px; padding:3px 10px; border-radius:999px; white-space:nowrap;',
-      '  background:rgba(128,128,128,.1); border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); }',
-      '.sf-ov .sf-chip[data-kind="state"] { background:rgba(37,99,235,.12); border-color:rgba(37,99,235,.4); color:#3b82f6; font-weight:600; }',
-      '.sf-ov .sf-chip[data-kind="warn"] { background:rgba(217,119,6,.12); border-color:rgba(217,119,6,.4); color:#d97706; font-weight:600; }',
-      '.sf-sm { display:flex; align-items:center; gap:0; flex-wrap:wrap; }',
-      '.sf-sm-node { display:flex; flex-direction:column; align-items:center; gap:4px; min-width:96px; }',
-      '.sf-sm-dot { width:26px; height:26px; border-radius:50%; border:2px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.35));',
-      '  display:flex; align-items:center; justify-content:center; font-size:12px; opacity:.8; background:transparent; }',
-      '.sf-sm-node.done .sf-sm-dot { background:rgba(5,150,105,.15); border-color:#059669; color:#059669; opacity:1; }',
-      '.sf-sm-node.current .sf-sm-dot { background:#2563eb; border-color:#2563eb; color:#fff; font-weight:700; opacity:1;',
-      '  box-shadow:0 0 0 4px rgba(37,99,235,.18); }',
-      '.sf-sm-name { font-size:12px; opacity:.6; }',
-      '.sf-sm-node.done .sf-sm-name, .sf-sm-node.current .sf-sm-name { font-weight:600; opacity:1; }',
-      '.sf-sm-sub { font-size:11px; color:#d97706; min-height:14px; }',
-      '.sf-sm-link { flex:1; height:2px; background:var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); min-width:18px; margin:0 2px 20px; }',
-      '.sf-sm-link.done { background:#059669; }',
-      '.sf-todo-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }',
-      '.sf-todo-head h2 { font-size:15px; margin:0; }',
-      '.sf-lv1 { font-size:11px; color:#3b82f6; background:rgba(37,99,235,.12); border:1px solid rgba(37,99,235,.35);',
-      '  border-radius:999px; padding:1px 8px; margin-left:6px; vertical-align:2px; font-weight:600; }',
+      '.sf-card { background:var(--sf-surface); border:1px solid var(--sf-border);',
+      '  border-radius:var(--sf-r); padding:13px 15px; box-shadow:var(--sf-shadow); }',
+      '.sf-ov-hero { display:flex; flex-direction:column; gap:11px; }',
+      '.sf-topbar { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; }',
+      '.sf-brand { display:flex; align-items:center; gap:10px; }',
+      '.sf-logo { width:34px; height:34px; border-radius:8px; background:var(--sf-accent-soft); color:var(--sf-accent);',
+      '  border:1px solid var(--sf-accent-line); display:flex; align-items:center; justify-content:center;',
+      '  font-weight:800; font-size:13px; letter-spacing:.3px; flex-shrink:0; }',
+      '.sf-title-lg { font-size:15px; font-weight:750; letter-spacing:-.01em; color:var(--sf-text); }',
+      '.sf-subtitle { font-size:12px; color:var(--sf-muted); margin-top:1px; }',
+      '.sf-chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }',
+      // 常驻状态机横条（紧凑卡片栅格，宽窄屏自适应）
+      '.sf-sm-wrap { padding-top:10px; border-top:1px solid var(--sf-divider); }',
+      '.sf-sm-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; flex-wrap:wrap; }',
+      '.sf-sm { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }',
+      '.sf-sm-node { flex:1; min-width:94px; display:flex; align-items:center; gap:7px; padding:6px 8px;',
+      '  border-radius:7px; background:var(--sf-bg-subtle); border:1px solid transparent; }',
+      '.sf-sm-dot { width:20px; height:20px; border-radius:50%; border:1px solid var(--sf-border-strong);',
+      '  display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:700;',
+      '  background:var(--sf-surface); color:var(--sf-muted); flex-shrink:0; }',
+      '.sf-sm-node.done .sf-sm-dot { background:var(--sf-ok-soft); border-color:transparent; color:var(--sf-ok); }',
+      '.sf-sm-node.current { background:var(--sf-accent-soft); border-color:var(--sf-accent-line); }',
+      '.sf-sm-node.current .sf-sm-dot { background:var(--sf-accent); border-color:var(--sf-accent); color:var(--sf-accent-fg); }',
+      '.sf-sm-meta { min-width:0; }',
+      '.sf-sm-name { font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace; font-size:11px; font-weight:700;',
+      '  color:var(--sf-text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+      '.sf-sm-node.current .sf-sm-name { color:var(--sf-accent); }',
+      '.sf-sm-sub { font-size:10.5px; color:var(--sf-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+      '.sf-sm-node.done .sf-sm-sub { color:var(--sf-ok); }',
+      '.sf-sm-node.current .sf-sm-sub { color:var(--sf-accent); }',
+      '.sf-stage-drawer { margin-top:10px; padding-top:9px; border-top:1px dashed var(--sf-divider); }',
+      // 待办事项：分组计数胶囊栏 + 按需抽屉（100% 保留全部条目，不再霸屏）
+      '.sf-todo-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }',
+      '.sf-todo-head-left { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }',
+      '.sf-todo-head h2 { font-size:13.5px; font-weight:700; margin:0; color:var(--sf-text); }',
+      '.sf-todo-pills { display:flex; gap:6px; flex-wrap:wrap; margin-top:9px; }',
+      '.sf-todo-pill { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;',
+      '  border:1px solid var(--sf-border); background:var(--sf-bg-subtle); color:var(--sf-text-2);',
+      '  font-size:11.5px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .13s; }',
+      '.sf-todo-pill:hover { border-color:var(--sf-accent-line); color:var(--sf-text); }',
+      '.sf-todo-pill.active { background:var(--sf-accent-soft); border-color:var(--sf-accent-line); color:var(--sf-accent); }',
+      '.sf-todo-pill .cnt { font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace; font-size:10.5px;',
+      '  font-weight:700; padding:0 6px; border-radius:999px; background:var(--sf-surface); color:var(--sf-text); }',
+      '.sf-todo-drawer { margin-top:10px; padding-top:8px; border-top:1px solid var(--sf-divider); max-height:280px; overflow-y:auto; }',
       '.sf-todo-group { margin-bottom:10px; }',
-      '.sf-todo-group-head { display:flex; align-items:center; gap:8px; margin-bottom:4px; font-size:13px; font-weight:600; }',
-      '.sf-todo-count { font-size:11px; border-radius:999px; padding:0 7px; background:rgba(128,128,128,.15); }',
-      '.sf-todo-item { display:flex; gap:8px; align-items:baseline; padding:5px 8px; border-radius:8px; cursor:pointer;',
-      '  border:1px solid transparent; font-size:12.5px; }',
-      '.sf-todo-item:hover { background:rgba(128,128,128,.08); }',
-      '.sf-todo-item.open { border-color:rgba(37,99,235,.4); background:rgba(37,99,235,.08); }',
-      '.sf-todo-item.warn { color:#d97706; }',
-      '.sf-todo-item.info { color:#3b82f6; }',
-      '.sf-todo-dot { width:7px; height:7px; border-radius:50%; background:currentColor; flex-shrink:0; transform:translateY(-1px); }',
-      '.sf-todo-detail { display:none; margin:2px 8px 6px 23px; font-size:12px; border-left:2px solid rgba(37,99,235,.4); padding:2px 10px; }',
+      '.sf-todo-group:last-child { margin-bottom:0; }',
+      '.sf-todo-group-head { display:flex; align-items:center; gap:6px; margin-bottom:4px; font-size:11.5px; font-weight:700; color:var(--sf-muted); }',
+      '.sf-todo-count { font-family:ui-monospace,monospace; font-size:10.5px; border-radius:999px; padding:0 6px; background:var(--sf-bg-subtle); color:var(--sf-text-2); }',
+      '.sf-todo-item { display:flex; gap:8px; align-items:baseline; padding:6px 6px; border-bottom:1px solid var(--sf-divider);',
+      '  cursor:pointer; font-size:12px; color:var(--sf-text); transition:background .12s; }',
+      '.sf-todo-item:last-child { border-bottom:0; }',
+      '.sf-todo-item:hover { background:var(--sf-surface-hover); }',
+      '.sf-todo-item.open { background:var(--sf-accent-soft); border-radius:5px; }',
+      '.sf-todo-item.warn .sf-todo-dot { color:var(--sf-warn); }',
+      '.sf-todo-item.info .sf-todo-dot { color:var(--sf-accent); }',
+      '.sf-todo-dot { width:6px; height:6px; border-radius:50%; background:currentColor; color:var(--sf-muted); flex-shrink:0; transform:translateY(-1px); }',
+      '.sf-todo-detail { display:none; margin:4px 4px 8px 16px; font-size:11.5px; color:var(--sf-text-2);',
+      '  border-left:2px solid var(--sf-accent); background:var(--sf-bg-subtle); border-radius:0 6px 6px 0; padding:6px 10px; }',
       '.sf-todo-detail.open { display:block; }',
-      '.sf-todo-detail div { padding:2px 0; }',
-      '.sf-todo-empty { font-size:12px; opacity:.55; padding:2px 8px; }',
-      '.sf-tabs { display:flex; gap:6px; border-bottom:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); padding-bottom:8px; flex-wrap:wrap; }',
-      '.sf-tab { border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); background:transparent; color:inherit;',
-      '  border-radius:8px; padding:5px 14px; font-size:13px; cursor:pointer; font-family:inherit; }',
-      '.sf-tab.active { background:rgba(37,99,235,.12); border-color:rgba(37,99,235,.5); color:#3b82f6; font-weight:600; }',
-      '.sf-art-grid { display:flex; flex-direction:column; gap:12px; margin-top:10px; }',
-      '.sf-art-card { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:14px 18px; }',
-      '.sf-art-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; }',
-      '.sf-art-stage { font-family:Consolas,monospace; font-weight:800; font-size:14px; color:#3b82f6;',
-      '  background:rgba(37,99,235,.12); border-radius:8px; padding:2px 8px; }',
-      '.sf-art-name { font-size:15px; font-weight:700; }',
-      '.sf-st { font-size:11.5px; border-radius:999px; padding:2px 9px; font-weight:600; margin-left:auto; white-space:nowrap; }',
-      '.sf-st-frozen { background:rgba(5,150,105,.14); color:#059669; }',
-      '.sf-st-warn { background:rgba(217,119,6,.14); color:#d97706; }',
-      '.sf-st-none { background:rgba(128,128,128,.14); opacity:.7; }',
-      '.sf-brief { margin:0 0 10px; padding-left:18px; font-size:12.5px; }',
+      '.sf-todo-detail div { padding:1.5px 0; }',
+      '.sf-todo-empty { font-size:11.5px; color:var(--sf-muted); padding:4px 6px; }',
+      // 三大核心 Tab（阶段产物 | 追溯图 | 基线）
+      '.sf-tabs { display:flex; gap:5px; border-bottom:1px solid var(--sf-border); padding-bottom:8px; flex-wrap:wrap; }',
+      '.sf-tab { border:1px solid transparent; background:transparent; color:var(--sf-text-2);',
+      '  border-radius:7px; padding:5px 12px; font-size:12.5px; font-weight:600; cursor:pointer; font-family:inherit; transition:all .13s; }',
+      '.sf-tab:hover { background:var(--sf-bg-subtle); color:var(--sf-text); }',
+      '.sf-tab.active { background:var(--sf-accent-soft); border-color:var(--sf-accent-line); color:var(--sf-accent); }',
+      // 阶段产物（去三层套框：单白卡 + 浅底简述 + 无框底线条目 + 2px 蓝线详情框）
+      '.sf-art-grid { display:flex; flex-direction:column; gap:10px; }',
+      '.sf-art-card { background:var(--sf-surface); border:1px solid var(--sf-border);',
+      '  border-radius:var(--sf-r); padding:13px 15px; box-shadow:var(--sf-shadow); }',
+      '.sf-art-card.sf-art-compact { padding:10px 14px; }',
+      '.sf-art-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }',
+      '.sf-art-stage { font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace; font-weight:700; font-size:11.5px;',
+      '  color:var(--sf-muted); }',
+      '.sf-art-name { font-size:13.5px; font-weight:700; color:var(--sf-text); }',
+      '.sf-st { font-size:11px; border-radius:999px; padding:2px 8px; font-weight:600; margin-left:auto; white-space:nowrap; }',
+      '.sf-st-frozen { background:var(--sf-ok-soft); color:var(--sf-ok); }',
+      '.sf-st-warn { background:var(--sf-warn-soft); color:var(--sf-warn); }',
+      '.sf-st-none { background:var(--sf-bg-subtle); color:var(--sf-muted); }',
+      '.sf-brief { margin:10px 0; padding:9px 12px 9px 26px; border-radius:7px; background:var(--sf-bg-subtle);',
+      '  font-size:12px; color:var(--sf-text-2); line-height:1.55; }',
       '.sf-brief li { margin:2px 0; }',
-      '.sf-art-items-label { font-size:12px; font-weight:600; opacity:.7; margin-bottom:6px; }',
-      '.sf-art-items { display:flex; flex-direction:column; max-height:214px; overflow:auto; }',
-      '.sf-art-row { display:flex; align-items:center; gap:8px; padding:5px 8px; border-radius:8px; cursor:pointer; font-size:12.5px; }',
-      '.sf-art-row:hover { background:rgba(128,128,128,.08); }',
-      '.sf-art-row.sel { background:rgba(37,99,235,.1); }',
-      '.sf-art-code { font-family:Consolas,monospace; font-weight:700; font-size:11.5px; color:#3b82f6; white-space:nowrap; }',
-      '.sf-art-nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }',
-      '.sf-art-grp { font-size:10.5px; opacity:.55; white-space:nowrap; }',
-      // v0.6 定稿（用户确认稿）：条目详情 = 竖排磁贴竖轴（118px）+ 详情框（idhead/✕退出 + idtext + issrc），
-      // 打开详情时卡内条目列表/标签/简述说明隐藏，内容区整体切换为预览形态（v0.6 .art-card.idetail 规则）。
-      '.sf-art-detail { display:flex; gap:12px; margin-top:4px; }',
-      '.sf-art-rail { display:flex; flex-direction:column; gap:6px; width:118px; flex-shrink:0;',
-      '  max-height:214px; overflow-y:auto; padding-right:4px; }',
-      '.sf-art-tile { border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); border-radius:8px;',
-      '  background:transparent; cursor:pointer; padding:4px 8px; font-family:inherit; text-align:left; width:100%; color:inherit; }',
-      '.sf-art-tile:hover { border-color:rgba(37,99,235,.5); }',
-      '.sf-art-tile .c { font-family:Consolas,monospace; font-weight:700; font-size:11.5px; opacity:.65;',
+      '.sf-art-items-label { font-size:11.5px; font-weight:650; color:var(--sf-text-2); padding:4px 0 5px; border-bottom:1px solid var(--sf-border); }',
+      '.sf-art-items { display:flex; flex-direction:column; max-height:220px; overflow:auto; }',
+      '.sf-art-row { display:flex; align-items:center; gap:8px; padding:6.5px 6px; border-bottom:1px solid var(--sf-divider);',
+      '  cursor:pointer; font-size:12px; transition:background .12s; }',
+      '.sf-art-row:last-child { border-bottom:0; }',
+      '.sf-art-row:hover { background:var(--sf-surface-hover); }',
+      '.sf-art-row.sel { background:var(--sf-accent-soft); border-radius:5px; }',
+      '.sf-art-code { font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace; font-weight:700; font-size:11.5px; color:var(--sf-accent); white-space:nowrap; }',
+      '.sf-art-nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--sf-text); }',
+      '.sf-art-grp { font-size:11px; color:var(--sf-muted); white-space:nowrap; }',
+      // v0.6 条目详情：左竖排磁贴 + 右 2px 蓝线引导详情框（左直角零月牙边）
+      '.sf-art-detail { display:flex; gap:12px; margin-top:8px; }',
+      '.sf-art-rail { display:flex; flex-direction:column; gap:3px; width:146px; flex-shrink:0;',
+      '  max-height:214px; overflow-y:auto; padding-right:8px; border-right:1px solid var(--sf-divider); }',
+      '.sf-art-tile { border:1px solid transparent; border-radius:6px; background:transparent; cursor:pointer;',
+      '  padding:5px 7px; font-family:inherit; text-align:left; width:100%; color:var(--sf-text-2); }',
+      '.sf-art-tile:hover { background:var(--sf-surface-hover); color:var(--sf-text); }',
+      '.sf-art-tile .c { font-family:ui-monospace,monospace; font-weight:700; font-size:10.5px; color:var(--sf-accent);',
       '  display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
-      '.sf-art-tile .n { font-size:10.5px; opacity:.65; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
-      '.sf-art-tile.active { border-color:rgba(37,99,235,.5); background:rgba(37,99,235,.08); }',
-      '.sf-art-tile.active .c { color:#3b82f6; opacity:1; }',
-      '.sf-art-body { flex:1; min-width:0; max-height:214px; overflow-y:auto;',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25));',
-      '  border-radius:8px; padding:10px 14px; background:rgba(128,128,128,.05); }',
-      '.sf-art-idhead { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }',
-      '.sf-art-idhead .t { font-size:13.5px; font-weight:700; }',
-      '.sf-art-idhead .t b { color:#3b82f6; font-family:Consolas,monospace; margin-right:6px; }',
-      '.sf-art-idhead .grp { font-weight:400; opacity:.6; font-size:12px; }',
-      '.sf-art-close { border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); border-radius:8px;',
-      '  padding:3px 10px; font-size:12px; cursor:pointer; font-family:inherit; background:transparent; color:inherit; }',
-      '.sf-art-close:hover { border-color:rgba(248,113,113,.6); color:rgb(248,113,113); }',
-      '.sf-art-idtext { font-size:13px; }',
-      '.sf-art-issrc { margin-top:8px; font-size:11.5px; opacity:.55; }',
-      '.sf-art-issrc code { font-family:Consolas,monospace; }',
+      '.sf-art-tile .n { font-size:11px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }',
+      '.sf-art-tile.active { border-color:var(--sf-accent-line); background:var(--sf-accent-soft); color:var(--sf-text); }',
+      '.sf-art-body { flex:1; min-width:0; max-height:214px; overflow-y:auto; border:0;',
+      '  border-left:2px solid var(--sf-accent); border-radius:0 7px 7px 0; padding:10px 13px; background:var(--sf-bg-subtle); }',
+      '.sf-art-idhead { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px; }',
+      '.sf-art-idhead .t { font-size:13px; font-weight:700; color:var(--sf-text); }',
+      '.sf-art-idhead .t b { color:var(--sf-accent); font-family:ui-monospace,monospace; margin-right:6px; }',
+      '.sf-art-idhead .grp { font-weight:500; color:var(--sf-muted); font-size:11.5px; }',
+      '.sf-art-close { border:1px solid var(--sf-border-strong); border-radius:6px; padding:2.5px 8px; font-size:11px;',
+      '  cursor:pointer; font-family:inherit; background:var(--sf-surface); color:var(--sf-text-2); }',
+      '.sf-art-close:hover { border-color:var(--sf-danger); color:var(--sf-danger); }',
+      '.sf-art-idtext { font-size:12.5px; color:var(--sf-text); line-height:1.6; }',
+      '.sf-art-issrc { margin-top:8px; font-size:11px; color:var(--sf-muted); }',
+      '.sf-art-issrc code { font-family:ui-monospace,monospace; }',
       '.sf-art-card.idetail .sf-art-items-label, .sf-art-card.idetail .sf-art-items,',
       '.sf-art-card.idetail .sf-art-note { display:none; }',
-      '.sf-entry { display:flex; gap:8px; padding:3px 0; font-size:12.5px; align-items:baseline; }',
-      '.sf-el { flex-shrink:0; font-weight:600; opacity:.65; min-width:64px; }',
-      '.sf-ev { min-width:0; word-break:break-all; }',
-      '.sf-art-note { font-size:12px; opacity:.65; margin-top:8px; border-top:1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); padding-top:6px; }',
-      '.sf-art-src { font-size:11px; opacity:.5; margin-top:4px; font-family:Consolas,monospace; word-break:break-all; }',
-      '.sf-art-empty { font-size:12.5px; opacity:.55; padding:6px 2px; }',
-      '.sf-trace-detail { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:12px 16px; margin-bottom:10px; }',
-      '.sf-td-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }',
-      '.sf-td-id { font-family:Consolas,monospace; font-weight:800; font-size:14px; }',
-      '.sf-td-status { font-size:11px; border-radius:999px; padding:1px 8px; background:rgba(128,128,128,.14); }',
-      '.sf-td-desc { font-size:12.5px; margin-bottom:4px; }',
-      '.sf-td-src { font-size:11px; opacity:.5; font-family:Consolas,monospace; word-break:break-all; }',
-      '.sf-rel-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:6px; }',
-      '.sf-rel-chip { font-size:11.5px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); border-radius:999px;',
-      '  padding:2px 8px; cursor:pointer; background:transparent; color:inherit; font-family:inherit; }',
-      '.sf-rel-chip:hover { border-color:#3b82f6; color:#3b82f6; }',
-      '.sf-rel-chip em { font-style:normal; opacity:.55; margin-right:3px; }',
-      '.sf-trace-canvas { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:10px; overflow:auto; }',
-      '.sf-trace-tools { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:4px 8px 8px; font-size:12.5px; opacity:.8; }',
-      '.sf-trace-tools label { display:flex; align-items:center; gap:5px; cursor:pointer; }',
-      '.sf-legend { display:flex; gap:10px; flex-wrap:wrap; padding:0 8px 6px; }',
-      '.sf-legend span { display:flex; align-items:center; gap:4px; font-size:11.5px; opacity:.7; }',
-      '.sf-legend i { width:10px; height:10px; border-radius:50%; display:inline-block; }',
-      '.sf-ov svg { width:100%; height:auto; display:block; min-width:1080px; }',
-      '.sf-g-col { font-size:13px; font-weight:700; fill:currentColor; opacity:.5; }',
-      '.sf-g-node { cursor:pointer; transition:opacity .18s; }',
-      '.sf-g-node text { font-size:12px; fill:currentColor; pointer-events:none; }',
-      '.sf-g-node.major text { font-size:13px; font-weight:700; }',
-      '.sf-g-edge { stroke:#94a3b8; stroke-width:1.2; opacity:.4; transition:all .18s; fill:none; }',
+      '.sf-entry { display:flex; gap:10px; padding:4px 0; font-size:12px; align-items:baseline; }',
+      '.sf-el { flex-shrink:0; font-weight:600; color:var(--sf-muted); min-width:68px; }',
+      '.sf-ev { min-width:0; word-break:break-word; color:var(--sf-text); }',
+      '.sf-art-note { font-size:11.5px; color:var(--sf-muted); margin-top:8px; border-top:1px solid var(--sf-divider); padding-top:6px; }',
+      '.sf-art-src { font-size:11px; color:var(--sf-muted); margin-top:5px; font-family:ui-monospace,monospace; word-break:break-all; }',
+      '.sf-art-empty { font-size:12px; color:var(--sf-muted); padding:4px 0 0; }',
+      // 追溯图（干净高对比画布）
+      '.sf-trace-detail { background:var(--sf-surface); border:1px solid var(--sf-border);',
+      '  border-radius:var(--sf-r); padding:11px 14px; margin-bottom:10px; box-shadow:var(--sf-shadow); }',
+      '.sf-td-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px; }',
+      '.sf-td-id { font-family:ui-monospace,monospace; font-weight:750; font-size:13.5px; color:var(--sf-text); }',
+      '.sf-td-status { font-size:11px; border-radius:999px; padding:1.5px 8px; background:var(--sf-bg-subtle); color:var(--sf-text-2); font-weight:600; }',
+      '.sf-td-desc { font-size:12px; color:var(--sf-text-2); margin-bottom:4px; }',
+      '.sf-td-src { font-size:11px; color:var(--sf-muted); font-family:ui-monospace,monospace; word-break:break-all; }',
+      '.sf-rel-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }',
+      '.sf-rel-chip { font-size:11px; border:1px solid var(--sf-border-strong); border-radius:999px;',
+      '  padding:2.5px 9px; cursor:pointer; background:var(--sf-surface); color:var(--sf-text); font-family:inherit; }',
+      '.sf-rel-chip:hover { border-color:var(--sf-accent); color:var(--sf-accent); }',
+      '.sf-rel-chip em { font-style:normal; color:var(--sf-muted); margin-right:3px; }',
+      '.sf-trace-canvas { background:var(--sf-surface); border:1px solid var(--sf-border);',
+      '  border-radius:var(--sf-r); padding:10px 12px; overflow:auto; box-shadow:var(--sf-shadow); }',
+      '.sf-trace-tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:2px 4px 8px;',
+      '  border-bottom:1px solid var(--sf-divider); margin-bottom:8px; font-size:12px; color:var(--sf-text-2); }',
+      '.sf-trace-tools label { display:inline-flex; align-items:center; gap:5px; cursor:pointer; }',
+      '.sf-legend { display:flex; gap:10px; flex-wrap:wrap; padding:0 4px 8px; }',
+      '.sf-legend span { display:inline-flex; align-items:center; gap:4px; font-size:11px; color:var(--sf-text-2); }',
+      '.sf-legend i { width:8px; height:8px; border-radius:50%; display:inline-block; }',
+      '.sf-ov svg { width:100%; height:auto; display:block; min-width:980px; }',
+      '.sf-g-col { font-size:12px; font-weight:700; fill:var(--sf-muted); }',
+      '.sf-g-node { cursor:pointer; transition:opacity .16s; }',
+      '.sf-g-node text { font-size:11.5px; fill:var(--sf-text); pointer-events:none; }',
+      '.sf-g-node.major text { font-size:12.5px; font-weight:700; }',
+      '.sf-g-edge { stroke:var(--sf-border-strong); stroke-width:1.25; opacity:.5; transition:all .16s; fill:none; }',
       '.sf-g-edge.planned { stroke-dasharray:5 4; }',
-      '.sf-g-edge.bl-ink { opacity:.16; }',
-      '.sf-g-edge.hl { stroke-width:2.4; opacity:1; }',
-      '.sf-g-dim { opacity:.1; }',
+      '.sf-g-edge.bl-ink { opacity:.18; }',
+      '.sf-g-edge.hl { stroke:var(--sf-accent); stroke-width:2.3; opacity:1; }',
+      '.sf-g-dim { opacity:.12; }',
       '.sf-g-edge.bl-ink.sf-g-dim { opacity:.05; }',
-      '.sf-trace-hint { font-size:12px; opacity:.7; margin-top:10px; padding:8px 10px; background:rgba(37,99,235,.08); border-radius:8px; }',
-      '.sf-bl-wrap { display:flex; gap:20px; align-items:flex-start; margin-top:4px; }',
-      '.sf-bl-axis { display:flex; flex-direction:column; gap:8px; width:210px; flex-shrink:0; position:relative; padding:2px 0; }',
-      '.sf-bl-axis::before { content:""; position:absolute; left:16px; top:12px; bottom:12px; width:2px;',
-      '  background:var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); }',
-      '.sf-bl-axis-node { position:relative; display:flex; flex-direction:row; align-items:center; gap:8px; background:none;',
-      '  border:none; cursor:pointer; padding:2px 6px 2px 0; font-family:inherit; text-align:left; border-radius:8px; color:inherit; }',
-      '.sf-bl-axis-node:hover { background:rgba(128,128,128,.08); }',
-      '.sf-bl-dot { width:14px; height:14px; border-radius:50%; background:transparent; border:3px solid #94a3b8; margin-left:10px; z-index:1; flex-shrink:0; }',
-      '.sf-bl-axis-node.current .sf-bl-dot { border-color:#059669; }',
-      '.sf-bl-axis-node.active .sf-bl-dot { border-color:#2563eb; box-shadow:0 0 0 3px rgba(37,99,235,.18); }',
-      '.sf-bl-ver { font-family:Consolas,monospace; font-weight:800; font-size:13.5px; opacity:.75; }',
-      '.sf-bl-axis-node.active .sf-bl-ver { color:#3b82f6; opacity:1; }',
-      '.sf-bl-axis-node.current .sf-bl-ver { color:#059669; opacity:1; }',
-      '.sf-bl-date { font-size:11px; opacity:.55; }',
-      '.sf-bl-content { flex:1; min-width:0; border-left:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); padding-left:20px; }',
-      '.sf-bl-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }',
-      '.sf-bl-id { font-size:18px; font-weight:800; font-family:Consolas,monospace; }',
-      '.sf-sha { font-family:Consolas,monospace; font-size:11px; opacity:.55; }',
-      '.sf-diff-box { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:14px 18px; margin-bottom:12px; }',
-      '.sf-diff-row { display:flex; gap:10px; padding:6px 0; border-bottom:1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.25));',
-      '  font-size:13px; flex-wrap:wrap; }',
+      '.sf-trace-hint { font-size:11.5px; color:var(--sf-muted); margin-top:8px; padding:6px 10px; background:var(--sf-bg-subtle); border-radius:7px; }',
+      // 基线模块
+      '.sf-diff-box { background:var(--sf-surface); border:1px solid var(--sf-border);',
+      '  border-radius:var(--sf-r); padding:11px 14px; margin-bottom:10px; box-shadow:var(--sf-shadow); }',
+      '.sf-diff-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:5px; }',
+      '.sf-diff-row { display:flex; gap:10px; padding:5px 0; border-bottom:1px solid var(--sf-divider); font-size:12px; flex-wrap:wrap; align-items:baseline; }',
       '.sf-diff-row:last-child { border-bottom:none; }',
-      '.sf-diff-tag { font-family:Consolas,monospace; font-weight:700; color:#3b82f6; white-space:nowrap; }',
-      '.sf-stage-note { font-size:12px; opacity:.65; margin:8px 0; }',
-      '.sf-stage-entries { margin-top:10px; }',
-      '.sf-stage-entries .sf-entry { border-bottom:1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.2)); padding:5px 0; }',
+      '.sf-diff-tag { font-family:ui-monospace,monospace; font-weight:700; font-size:11px; color:var(--sf-accent);',
+      '  background:var(--sf-accent-soft); padding:1px 7px; border-radius:999px; white-space:nowrap; }',
+      '.sf-bl-wrap { display:flex; gap:14px; align-items:flex-start; }',
+      '.sf-bl-axis { display:flex; flex-direction:column; gap:3px; width:178px; flex-shrink:0;',
+      '  background:var(--sf-surface); border:1px solid var(--sf-border); border-radius:var(--sf-r); padding:7px; }',
+      '.sf-bl-axis-node { display:flex; align-items:center; gap:8px; background:transparent; border:1px solid transparent;',
+      '  cursor:pointer; padding:6px 8px; font-family:inherit; text-align:left; border-radius:7px; color:var(--sf-text-2); }',
+      '.sf-bl-axis-node:hover { background:var(--sf-surface-hover); color:var(--sf-text); }',
+      '.sf-bl-axis-node.active { background:var(--sf-accent-soft); border-color:var(--sf-accent-line); color:var(--sf-text); }',
+      '.sf-bl-dot { width:9px; height:9px; border-radius:50%; border:2px solid var(--sf-border-strong); flex-shrink:0; }',
+      '.sf-bl-axis-node.current .sf-bl-dot { border-color:var(--sf-ok); background:var(--sf-ok); }',
+      '.sf-bl-axis-node.active .sf-bl-dot { border-color:var(--sf-accent); }',
+      '.sf-bl-ver { font-family:ui-monospace,monospace; font-weight:750; font-size:12.5px; }',
+      '.sf-bl-axis-node.active .sf-bl-ver { color:var(--sf-accent); }',
+      '.sf-bl-axis-node.current .sf-bl-ver { color:var(--sf-ok); }',
+      '.sf-bl-date { font-size:10.5px; color:var(--sf-muted); margin-left:auto; }',
+      '.sf-bl-content { flex:1; min-width:0; background:var(--sf-surface); border:1px solid var(--sf-border);',
+      '  border-radius:var(--sf-r); padding:13px 15px; box-shadow:var(--sf-shadow); }',
+      '.sf-bl-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }',
+      '.sf-bl-id { font-size:16px; font-weight:800; font-family:ui-monospace,monospace; color:var(--sf-text); }',
+      '.sf-sha { font-family:ui-monospace,monospace; font-size:11px; color:var(--sf-muted); }',
+      '.sf-stage-note { font-size:12px; color:var(--sf-text-2); margin:0 0 6px; }',
+      '.sf-stage-entries .sf-entry { border-bottom:1px solid var(--sf-divider); padding:4px 0; }',
       '.sf-stage-entries .sf-entry:last-child { border-bottom:none; }',
-      '.sf-ev-ok { color:#059669; }',
-      '.sf-ev-warn { color:#d97706; }',
-      '.sf-ev-info { color:#3b82f6; }',
-      // ===== 需求提出者工作区（CR-004；预览 v0.2 布局；复用宿主令牌与 .sf-ov 基础类） =====
-      '.sf-ws { display:flex; flex-direction:column; gap:12px; }',
-      '.sf-ws-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }',
-      '.sf-ws-bar select { border-radius:8px; padding:4px 8px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4));',
-      '  background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.12)); color:inherit; font-size:12px; max-width:220px; }',
-      '.sf-ws-bar input { border-radius:8px; padding:4px 8px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4));',
-      '  background:transparent; color:inherit; font-size:12px; min-width:180px; }',
-      '.sf-ws-chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }',
-      '.sf-ws-card { background:var(--dsw-alias-bg-secondary, rgba(128,128,128,.06));',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:12px; padding:12px 16px; }',
-      '.sf-ws-card h4 { margin:0 0 6px; font-size:13px; font-weight:700; display:flex; align-items:center; gap:8px; }',
-      '.sf-ws-card .sf-ws-note { font-size:12px; opacity:.65; margin:4px 0; }',
-      '.sf-ws-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }',
-      '.sf-ws-state { font-size:11px; padding:1px 8px; border-radius:999px; border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.4)); }',
-      '.sf-ws-state[data-s="ok"] { border-color:rgba(52,211,153,.7); color:#34d399; }',
-      '.sf-ws-state[data-s="gone"] { border-color:rgba(128,128,128,.5); opacity:.7; }',
-      '.sf-ws-state[data-s="pending"] { border-color:rgba(37,99,235,.6); color:#3b82f6; }',
-      '.sf-ws-state[data-s="none"] { opacity:.6; }',
-      '.sf-ws-hidden-bar { font-size:12px; opacity:.7; padding:6px 10px; border-radius:8px;',
-      '  border:1px dashed var(--dsw-alias-border-secondary, rgba(128,128,128,.35)); }',
-      '.sf-ws-matrix { display:flex; flex-direction:column; gap:4px; }',
-      '.sf-ws-matrix-row { display:flex; gap:8px; align-items:baseline; font-size:12px; flex-wrap:wrap; }',
-      '.sf-ws-matrix-row b { min-width:72px; }',
-      '.sf-ws-modal-mask { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center;',
-      '  justify-content:center; z-index:1000; }',
-      '.sf-ws-modal { background:var(--dsw-alias-bg-primary, #fff); border-radius:12px; padding:14px 18px;',
-      '  max-width:min(860px, 92vw); max-height:86vh; display:flex; flex-direction:column; gap:8px;',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.3)); }',
-      '.sf-ws-modal-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }',
-      '.sf-ws-modal-head .sf-ws-modal-title { font-weight:700; font-size:14px; }',
+      '.sf-ev-ok { color:var(--sf-ok); }',
+      '.sf-ev-warn { color:var(--sf-warn); }',
+      '.sf-ev-info { color:var(--sf-accent); }',
+      // ===== 需求提出者工作区（Linear Porcelain · 无月牙边强调卡 · 防误触四动作） =====
+      '.sf-ws { display:flex; flex-direction:column; gap:11px; }',
+      '.sf-ws-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;',
+      '  padding:9px 12px; background:var(--sf-surface); border:1px solid var(--sf-border); border-radius:var(--sf-r); }',
+      '.sf-ws-bar-group { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }',
+      '.sf-ws-bar select { border-radius:var(--sf-rb); padding:4.5px 8px; border:1px solid var(--sf-border-strong);',
+      '  background:var(--sf-surface); color:var(--sf-text); font-size:12px; font-weight:600; max-width:220px; outline:none; }',
+      '.sf-ws-bar select:focus, .sf-ws-bar input:focus { border-color:var(--sf-accent); }',
+      '.sf-ws-bar input { border-radius:var(--sf-rb); padding:4.5px 9px; border:1px solid var(--sf-border-strong);',
+      '  background:var(--sf-surface); color:var(--sf-text); font-size:12px; min-width:190px; outline:none; }',
+      '.sf-ws-chips { display:flex; gap:7px; flex-wrap:wrap; align-items:center; padding:0 2px; }',
+      '.sf-ws-card { background:var(--sf-surface); border:1px solid var(--sf-border);',
+      '  border-radius:var(--sf-r); padding:12px 15px; box-shadow:var(--sf-shadow); }',
+      // 无月牙边强调卡①：待决策卡（1px 语义框 + 齐平柔和标头带）
+      '.sf-ws-card-decide { padding:0; overflow:hidden; border-color:color-mix(in srgb, var(--sf-warn) 34%, var(--sf-border)); }',
+      '.sf-card-cap { padding:9px 15px; background:color-mix(in srgb, var(--sf-warn-soft) 68%, var(--sf-surface));',
+      '  border-bottom:1px solid color-mix(in srgb, var(--sf-warn) 18%, var(--sf-border));',
+      '  display:flex; align-items:center; justify-content:space-between; gap:8px; }',
+      '.sf-card-cap-title { display:flex; align-items:center; gap:7px; font-size:13px; font-weight:700; color:var(--sf-text); }',
+      '.sf-card-cap-body { padding:4px 15px 6px; }',
+      '.sf-dec-row { padding:9px 0; border-bottom:1px solid var(--sf-divider); display:flex; flex-direction:column; gap:7px; }',
+      '.sf-dec-row:last-child { border-bottom:0; }',
+      '.sf-dec-top { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; flex-wrap:wrap; }',
+      '.sf-dec-text { flex:1; min-width:200px; font-size:12.5px; color:var(--sf-text); line-height:1.5; }',
+      '.sf-dec-stage { font-family:ui-monospace,monospace; font-weight:700; color:var(--sf-warn); margin-right:6px; }',
+      '.sf-dec-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }',
+      '.sf-dec-sep { width:1px; height:14px; background:var(--sf-border-strong); margin:0 2px; }',
+      '.sf-dec-rej { padding-top:7px; border-top:1px dashed var(--sf-border-strong); display:flex; align-items:center; gap:6px; flex-wrap:wrap; }',
+      '.sf-reject-reason { flex:1; min-width:190px; border-radius:var(--sf-rb); padding:5px 9px; font-size:12px;',
+      '  border:1px solid var(--sf-border-strong); background:var(--sf-surface); color:var(--sf-text); outline:none; }',
+      '.sf-reject-reason:focus { border-color:var(--sf-danger); }',
+      // 无月牙边强调卡②：当前置顶步骤卡（1px 靛蓝细框 + 抬升投影 + 标题左侧 .sf-vbar）
+      '.sf-ws-card-active { border-color:var(--sf-accent-line); box-shadow:var(--sf-shadow-elev); }',
+      '.sf-ws-card h4 { margin:0 0 6px; font-size:13.5px; font-weight:700; display:flex; align-items:center; gap:7px; color:var(--sf-text); flex-wrap:wrap; }',
+      '.sf-ws-card .sf-ws-note { font-size:12px; color:var(--sf-text-2); margin:4px 0; }',
+      '.sf-ws-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }',
+      '.sf-ws-state { font-size:11px; font-weight:600; padding:1.5px 8px; border-radius:999px; background:var(--sf-bg-subtle); color:var(--sf-muted); }',
+      '.sf-ws-state[data-s="ok"] { background:var(--sf-ok-soft); color:var(--sf-ok); }',
+      '.sf-ws-state[data-s="gone"] { opacity:.65; }',
+      '.sf-ws-state[data-s="pending"] { background:var(--sf-accent-soft); color:var(--sf-accent); }',
+      '.sf-ws-state[data-s="none"] { background:var(--sf-bg-subtle); color:var(--sf-muted); }',
+      '.sf-ws-hidden-bar { font-size:11.5px; color:var(--sf-muted); padding:6px 10px; border-radius:7px;',
+      '  background:var(--sf-bg-subtle); border:1px dashed var(--sf-border-strong); }',
+      '.sf-ws-matrix { display:flex; flex-direction:column; margin-top:6px; border-top:1px solid var(--sf-divider); }',
+      '.sf-ws-matrix-row { display:flex; gap:10px; align-items:baseline; font-size:12px; flex-wrap:wrap; padding:5px 0;',
+      '  border-bottom:1px solid var(--sf-divider); color:var(--sf-text-2); }',
+      '.sf-ws-matrix-row:last-child { border-bottom:0; }',
+      '.sf-ws-matrix-row b { min-width:76px; color:var(--sf-text); }',
+      // 缩放查看弹窗（100% 不透明实色表面 + 拖动条 accent-color）
+      '.sf-ws-modal-mask { position:fixed; inset:0; background:rgba(12,15,24,.5); backdrop-filter:blur(4px);',
+      '  display:flex; align-items:center; justify-content:center; z-index:1000; padding:18px; }',
+      '.sf-ws-modal { background:var(--sf-surface); color:var(--sf-text); border-radius:12px; padding:14px 18px;',
+      '  width:min(860px, 92vw); max-height:86vh; display:flex; flex-direction:column; gap:10px;',
+      '  border:1px solid var(--sf-border-strong); box-shadow:0 24px 60px rgba(0,0,0,.3); }',
+      '.sf-ws-modal-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap;',
+      '  padding-bottom:10px; border-bottom:1px solid var(--sf-border); }',
+      '.sf-ws-modal-head .sf-ws-modal-title { font-weight:700; font-size:14px; margin-right:auto; }',
+      '.sf-ws-modal-head input[type="range"] { width:120px; accent-color:var(--sf-accent); cursor:pointer; }',
+      '.sf-ws-modal-pct { font-family:ui-monospace,monospace; font-size:11.5px; min-width:38px; color:var(--sf-text-2); }',
       '.sf-ws-modal-body { overflow:auto; flex:1; }',
-      '.sf-ws-modal-body pre { white-space:pre-wrap; word-break:break-word; margin:0; font-family:inherit;',
-      '  border:1px solid var(--dsw-alias-border-secondary, rgba(128,128,128,.25)); border-radius:8px; padding:10px; }',
+      '.sf-ws-modal-body pre { white-space:pre-wrap; word-break:break-word; margin:0; font-family:inherit; line-height:1.65;',
+      '  border:1px solid var(--sf-border); background:var(--sf-bg); border-radius:8px; padding:12px 14px; color:var(--sf-text); }',
       '.sf-ws-filetabs { display:flex; gap:6px; flex-wrap:wrap; }',
       '.sf-ws-check { display:flex; gap:6px; align-items:center; font-size:12px; }',
-      '.sf-ws-navmsg { font-size:12px; border-radius:8px; padding:4px 10px; }',
-      '.sf-ws-navmsg[data-ok="1"] { color:#059669; border:1px solid rgba(52,211,153,.5); }',
-      '.sf-ws-navmsg[data-ok="0"] { color:rgb(248,113,113); border:1px solid rgba(248,113,113,.5); }',
-      // 2026-12-26 用户指令：删除按钮/工程视图式展开卡头部动作区
-      '.sf-ws-delete:hover { border-color:rgba(248,113,113,.6); color:rgb(248,113,113); }',
+      '.sf-ws-navmsg { font-size:12px; border-radius:7px; padding:6px 10px; font-weight:550; }',
+      '.sf-ws-navmsg[data-ok="1"] { color:var(--sf-ok); background:var(--sf-ok-soft); border:1px solid color-mix(in srgb, var(--sf-ok) 28%, transparent); }',
+      '.sf-ws-navmsg[data-ok="0"] { color:var(--sf-danger); background:var(--sf-danger-soft); border:1px solid color-mix(in srgb, var(--sf-danger) 30%, transparent); }',
+      '.sf-ws-delete:hover:not(:disabled) { border-color:color-mix(in srgb, var(--sf-danger) 45%, transparent); color:var(--sf-danger); background:var(--sf-danger-soft); }',
       '.sf-ws-head-actions { display:flex; gap:6px; margin-left:auto; }',
+      '@media (max-width: 720px) {',
+      '  .sf-bl-wrap { flex-direction:column; }',
+      '  .sf-bl-axis { width:100%; flex-direction:row; overflow-x:auto; }',
+      '  .sf-bl-axis-node { flex-shrink:0; }',
+      '  .sf-art-detail { flex-direction:column; }',
+      '  .sf-art-rail { width:100%; flex-direction:row; border-right:0; border-bottom:1px solid var(--sf-divider); padding:0 0 6px; }',
+      '  .sf-art-tile { width:130px; flex-shrink:0; }',
+      '}',
     ].join('\n');
+
+    // 自动探测 DSH 宿主浅/深色主题（读宿主背景亮度 + data-theme/class + prefers-color-scheme）
+    function detectHostTheme(el) {
+      try {
+        const html = document.documentElement;
+        const body = document.body;
+        const attr = (html && (html.getAttribute('data-theme') || html.getAttribute('data-color-scheme')))
+          || (body && (body.getAttribute('data-theme') || body.getAttribute('data-color-scheme'))) || '';
+        if (/dark/i.test(attr)) return 'dark';
+        if (/light/i.test(attr)) return 'light';
+        if ((html && html.classList && html.classList.contains('dark'))
+          || (body && body.classList && body.classList.contains('dark'))) return 'dark';
+        const probe = (el && el.parentElement) || body || html;
+        if (probe && typeof window !== 'undefined' && window.getComputedStyle) {
+          const bg = window.getComputedStyle(probe).backgroundColor || '';
+          const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?/.exec(bg);
+          if (m && (m[4] === undefined || Number(m[4]) > 0.1)) {
+            const lum = 0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3]);
+            return lum < 128 ? 'dark' : 'light';
+          }
+        }
+        if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          return 'dark';
+        }
+      } catch (err) { /* 默认浅色瓷白 */ }
+      return 'light';
+    }
+
+    function useHostTheme(rootRef) {
+      const [theme, setTheme] = React.useState(() => detectHostTheme(null));
+      React.useEffect(() => {
+        const update = () => setTheme(detectHostTheme(rootRef.current));
+        update();
+        let mo = null;
+        if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+          mo = new MutationObserver(update);
+          mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-color-scheme', 'style'] });
+          if (document.body) mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-color-scheme', 'style'] });
+        }
+        const mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+        if (mq && mq.addEventListener) mq.addEventListener('change', update);
+        return () => {
+          if (mo) mo.disconnect();
+          if (mq && mq.removeEventListener) mq.removeEventListener('change', update);
+        };
+      }, [rootRef]);
+      return theme;
+    }
 
     function SfIcon() {
       return h('svg', { viewBox: '0 0 64 64', width: 18, height: 18, 'aria-hidden': true },
@@ -779,17 +959,17 @@ window.__ModuleLoader__.load({
         h('div', { className: 'sf-ws-modal', onClick: ev => ev.stopPropagation() },
           h('div', { className: 'sf-ws-modal-head' },
             h('span', { className: 'sf-ws-modal-title' }, t('wsZoomTitle'), ' · ', props.stage),
-            h('span', { className: 'sf-dim' }, t('wsZoom'), ':'),
+            h('span', { className: 'sf-dim', style: { fontSize: 12 } }, t('wsZoom')),
             h('input', { type: 'range', min: 50, max: 200, step: 10, value: zoom, onChange: ev => setZoom(Number(ev.target.value)) }),
-            h('span', null, zoom, '%'),
-            h('button', { className: 'sf-btn', onClick: () => setZoom(100) }, t('wsZoomReset')),
+            h('span', { className: 'sf-ws-modal-pct' }, zoom, '%'),
+            h('button', { className: 'sf-btn sf-btn-sm', onClick: () => setZoom(100) }, t('wsZoomReset')),
             file && type && exportIdOf(file.name) ? h('button', {
-              className: 'sf-btn', disabled: props.busy,
+              className: 'sf-btn sf-btn-sm sf-btn-pri', disabled: props.busy,
               onClick: () => props.onAction('export-markdown', {
                 recordType: type, id: exportIdOf(file.name), version: file.version, exporter: 'requester-workspace',
               }),
             }, t('exportMd')) : null,
-            h('button', { className: 'sf-btn', onClick: props.onClose }, t('wsZoomClose'))),
+            h('button', { className: 'sf-btn sf-btn-sm sf-btn-ghost', onClick: props.onClose }, t('wsZoomClose'))),
           files && files.length > 1 ? h('div', { className: 'sf-ws-filetabs' },
             files.map((f, i) => h('button', {
               key: f.name, className: 'sf-btn' + (i === selected ? ' active' : ''), onClick: () => setSelected(i),
@@ -819,6 +999,7 @@ window.__ModuleLoader__.load({
       // CR-007 待决策卡四动作：否决面板状态（打开节点 key + 理由草稿；空理由阻止并提示）。
       const [rejectKey, setRejectKey] = React.useState(null);
       const [rejectReason, setRejectReason] = React.useState('');
+      const [matrixOpen, setMatrixOpen] = React.useState(false);
       if (!ws) return h('div', { className: 'sf-dim' }, t('wsZoomLoading'));
       const modulesById = {};
       for (const m of ws.modules || []) modulesById[m.id] = m;
@@ -1069,29 +1250,31 @@ window.__ModuleLoader__.load({
           const projects = ws.projects || [];
           const activeInList = projects.some(p => p.projectId === projectId);
           return h('div', { className: 'sf-ws-bar' },
-            h('b', null, t('wsProjectsLabel'), '：'),
-            h('select', {
-              value: activeInList ? projectId : '',
-              disabled: projects.length === 0,
-              onChange: ev => onSelectProject(ev.target.value),
-            },
-              projects.map(p => h('option', { key: p.projectId, value: p.projectId }, p.name || p.projectId))),
-            h('button', {
-              className: 'sf-btn sf-ws-delete', disabled: props.busy || !projectId || !activeInList,
-              onClick: () => setConfirmDelete(true),
-            }, t('wsDeleteProject')),
-            confirmDelete && projectId && activeInList
-              ? h(React.Fragment, null,
-                h('span', { className: 'sf-dim', style: { fontSize: 11 } }, t('wsDeleteConfirm')),
-                h('button', { className: 'sf-btn sf-ws-delete', disabled: props.busy, onClick: onDeleteProject }, t('confirmStage')),
-                h('button', { className: 'sf-btn', disabled: props.busy, onClick: () => setConfirmDelete(false) }, t('wsDeleteCancel')))
-              : null,
-            h('input', {
-              value: newName, placeholder: t('wsProjectNamePlaceholder'),
-              onChange: ev => setNewName(ev.target.value),
-              onKeyDown: ev => { if (ev.key === 'Enter') onNewProject(); },
-            }),
-            h('button', { className: 'sf-btn', disabled: props.busy || !newName.trim(), onClick: onNewProject }, t('wsCreateProject')));
+            h('div', { className: 'sf-ws-bar-group' },
+              h('b', { style: { fontSize: 12 } }, t('wsProjectsLabel')),
+              h('select', {
+                value: activeInList ? projectId : '',
+                disabled: projects.length === 0,
+                onChange: ev => onSelectProject(ev.target.value),
+              },
+                projects.map(p => h('option', { key: p.projectId, value: p.projectId }, p.name || p.projectId))),
+              h('button', {
+                className: 'sf-btn sf-btn-sm sf-btn-danger-sub sf-ws-delete', disabled: props.busy || !projectId || !activeInList,
+                onClick: () => setConfirmDelete(true),
+              }, t('wsDeleteProject')),
+              confirmDelete && projectId && activeInList
+                ? h(React.Fragment, null,
+                  h('span', { className: 'sf-dim', style: { fontSize: 11 } }, t('wsDeleteConfirm')),
+                  h('button', { className: 'sf-btn sf-btn-sm sf-btn-danger-solid', disabled: props.busy, onClick: onDeleteProject }, t('confirmStage')),
+                  h('button', { className: 'sf-btn sf-btn-sm sf-btn-ghost', disabled: props.busy, onClick: () => setConfirmDelete(false) }, t('wsDeleteCancel')))
+                : null),
+            h('div', { className: 'sf-ws-bar-group' },
+              h('input', {
+                value: newName, placeholder: t('wsProjectNamePlaceholder'),
+                onChange: ev => setNewName(ev.target.value),
+                onKeyDown: ev => { if (ev.key === 'Enter') onNewProject(); },
+              }),
+              h('button', { className: 'sf-btn sf-btn-sm sf-btn-pri', disabled: props.busy || !newName.trim(), onClick: onNewProject }, t('wsCreateProject'))));
         })(),
         navMsg ? h('div', { className: 'sf-ws-navmsg', 'data-ok': navMsg.ok ? '1' : '0' }, navMsg.text) : null,
         // 缺陷①产品加固（2026-12-29）：未索引已有文档卡——孤儿文档如实展示+一键索引（不伪造确认/基线态）。
@@ -1125,57 +1308,66 @@ window.__ModuleLoader__.load({
             : null,
           h('span', { className: 'sf-dim', style: { fontSize: 11 } }, t('wsDialogueHint'))),
         // 待决定（CR-007 四动作：查看/确定/否决/其他建议——REQ-039/SC-029，设计 §3.9；
-        // 面板按钮=用户本人（§2.4）；否决理由必填（空理由阻止并提示）；各动作与跳转留审计）。
+        // 无月牙边强调卡：1px 细语义框 + 齐平柔和标头带；防误触左右动作分区）。
         (props.state && (props.state.pendingHumanNodes || []).length > 0 && currentWi)
-          ? h('div', { className: 'sf-ws-card' },
-            h('h4', null, t('secDecide')),
-            props.state.pendingHumanNodes.map(node => {
-              const nodeKey = node.stageId + ':' + node.node;
-              const rejectOpen = rejectKey === nodeKey;
-              return h('div', { key: nodeKey, className: 'sf-row' },
-                h('span', null, node.stageId, ' · ', node.description),
-                // 查看审核内容：打开该阶段产物文件（ZoomModal 全文+缩放）——用户看到需审核的具体内容再决定。
-                /^S0[1-5]$/.test(node.stageId) ? h('button', {
-                  className: 'sf-btn', disabled: props.busy,
-                  onClick: () => setZoomStage({ stage: node.stageId, title: node.description }),
-                }, t('wsDecideView')) : null,
-                // 确定：既有 record-confirmation 语义（决定人=用户本人）。
-                h('button', {
-                  className: 'sf-btn', disabled: props.busy,
-                  onClick: () => onAction('record-confirmation', {
-                    workItemId: currentWi.workItemId, stageId: node.stageId, user: '需求方（面板）',
-                  }),
-                }, t('confirmStage')),
-                // 否决：理由必填——面板内联理由输入；空理由阻止并提示；提交走 reject-decision（决定=reject+审计）。
-                rejectOpen
-                  ? h(React.Fragment, null,
-                    h('input', {
-                      className: 'sf-reject-reason', placeholder: t('wsDecideRejectReason'),
-                      value: rejectReason, disabled: props.busy,
-                      onChange: ev => setRejectReason(ev.target.value),
-                      onKeyDown: ev => { if (ev.key === 'Enter') onSubmitReject(node); },
-                    }),
-                    h('button', {
-                      className: 'sf-btn sf-ws-delete', disabled: props.busy || !rejectReason.trim(),
-                      onClick: () => onSubmitReject(node),
-                    }, t('wsDecideRejectSubmit')),
-                    h('button', {
-                      className: 'sf-btn', disabled: props.busy,
-                      onClick: () => { setRejectKey(null); setRejectReason(''); },
-                    }, t('wsDecideRejectCancel')),
-                    !rejectReason.trim()
-                      ? h('span', { className: 'sf-err', style: { fontSize: 11 } }, t('wsRejectReasonRequired'))
-                      : null)
-                  : h('button', {
-                    className: 'sf-btn sf-ws-delete', disabled: props.busy,
-                    onClick: () => { setRejectKey(nodeKey); setRejectReason(''); },
-                  }, t('wsDecideReject')),
-                // 其他建议：Host seed-suggestion 预制提示词+审计 → DSH 原生 startSession 跳转工作区对话。
-                h('button', {
-                  className: 'sf-btn', disabled: props.busy,
-                  onClick: () => onSuggestionJump(node),
-                }, t('wsDecideSuggest')));
-            }))
+          ? h('div', { className: 'sf-ws-card sf-ws-card-decide' },
+            h('div', { className: 'sf-card-cap' },
+              h('div', { className: 'sf-card-cap-title' },
+                h('span', { className: 'sf-vbar sf-vbar-warn' }),
+                h('span', null, t('secDecide')),
+                h('span', { className: 'sf-chip', 'data-kind': 'warn' }, String(props.state.pendingHumanNodes.length))),
+            ),
+            h('div', { className: 'sf-card-cap-body' },
+              props.state.pendingHumanNodes.map(node => {
+                const nodeKey = node.stageId + ':' + node.node;
+                const rejectOpen = rejectKey === nodeKey;
+                return h('div', { key: nodeKey, className: 'sf-dec-row' },
+                  h('div', { className: 'sf-dec-top' },
+                    h('div', { className: 'sf-dec-text' },
+                      h('span', { className: 'sf-dec-stage' }, node.stageId),
+                      node.description),
+                    h('div', { className: 'sf-dec-actions' },
+                      /^S0[1-5]$/.test(node.stageId) ? h('button', {
+                        className: 'sf-btn sf-btn-sm', disabled: props.busy,
+                        onClick: () => setZoomStage({ stage: node.stageId, title: node.description }),
+                      }, t('wsDecideView')) : null,
+                      h('button', {
+                        className: 'sf-btn sf-btn-sm sf-btn-ghost', disabled: props.busy,
+                        onClick: () => onSuggestionJump(node),
+                      }, t('wsDecideSuggest')),
+                      h('span', { className: 'sf-dec-sep' }),
+                      h('button', {
+                        className: 'sf-btn sf-btn-sm ' + (rejectOpen ? 'sf-btn-danger-on' : 'sf-btn-danger-sub'),
+                        disabled: props.busy,
+                        onClick: () => { setRejectKey(rejectOpen ? null : nodeKey); setRejectReason(''); },
+                      }, t('wsDecideReject')),
+                      h('button', {
+                        className: 'sf-btn sf-btn-sm sf-btn-ok', disabled: props.busy,
+                        onClick: () => onAction('record-confirmation', {
+                          workItemId: currentWi.workItemId, stageId: node.stageId, user: '需求方（面板）',
+                        }),
+                      }, t('confirmStage')))),
+                  rejectOpen
+                    ? h('div', { className: 'sf-dec-rej' },
+                      h('input', {
+                        className: 'sf-reject-reason', placeholder: t('wsDecideRejectReason'),
+                        value: rejectReason, disabled: props.busy,
+                        onChange: ev => setRejectReason(ev.target.value),
+                        onKeyDown: ev => { if (ev.key === 'Enter') onSubmitReject(node); },
+                      }),
+                      h('button', {
+                        className: 'sf-btn sf-btn-sm sf-btn-danger-solid', disabled: props.busy || !rejectReason.trim(),
+                        onClick: () => onSubmitReject(node),
+                      }, t('wsDecideRejectSubmit')),
+                      h('button', {
+                        className: 'sf-btn sf-btn-sm sf-btn-ghost', disabled: props.busy,
+                        onClick: () => { setRejectKey(null); setRejectReason(''); },
+                      }, t('wsDecideRejectCancel')),
+                      !rejectReason.trim()
+                        ? h('span', { className: 'sf-err', style: { fontSize: 11 } }, t('wsRejectReasonRequired'))
+                        : null)
+                    : null);
+              })))
           : null,
         // 可以体验（保留既有功能：体验版知悉 REQ-020）
         (props.state && (props.state.previews || []).length > 0)
@@ -1191,26 +1383,28 @@ window.__ModuleLoader__.load({
               h('div', { className: 'sf-row sf-dim' }, t('validUntil'), '：', pv.validUntil || t('none')))))
           : null,
         // 六模块卡片（ws.order 显示序；未进行步骤不渲染卡片；有效期外按钮不渲染——用户指令 2026-12-26）
-        (ws.order || []).map(id => {
+        (ws.order || []).map((id, idx) => {
           const m = modulesById[id];
           if (!m || !m.visible) return null;
+          const isTopActive = idx === 0 && m.id !== 'change';
           // 工程视图式展开卡（用户指令 2026-12-26 功能1）：查看按钮将卡片转换为类工程视图设计；收起回简洁版。
           if (expandedId === m.id && WS_MODULE_STAGE[m.id]) {
             const stage = WS_MODULE_STAGE[m.id];
             const card = ((overview && overview.artifacts) || []).find(c => c.stageId === stage) || null;
-            return h('div', { key: m.id, className: 'sf-art-card' },
+            return h('div', { key: m.id, className: 'sf-art-card' + (expOpenCode ? ' idetail' : '') },
               h('div', { className: 'sf-art-head' },
+                h('span', { className: 'sf-vbar ' + (card && card.statusKind === 'frozen' ? 'sf-vbar-ok' : '') }),
                 h('span', { className: 'sf-art-stage' }, (WS_MODULE_NUM[m.id] || '') + ' ' + stage),
                 h('span', { className: 'sf-art-name' }, m.label),
                 h('span', { className: 'sf-st sf-st-' + (card ? card.statusKind : 'none') },
                   card ? card.status : (stateLabels[m.state] || m.state)),
                 h('span', { className: 'sf-ws-head-actions' },
                   h('button', {
-                    className: 'sf-btn', disabled: props.busy,
+                    className: 'sf-btn sf-btn-sm', disabled: props.busy,
                     onClick: () => setZoomStage({ stage: stage, title: m.label }),
                   }, t('wsFullDoc')),
                   h('button', {
-                    className: 'sf-btn',
+                    className: 'sf-btn sf-btn-sm sf-btn-ghost',
                     onClick: () => { setExpandedId(null); setExpOpenCode(null); },
                   }, t('wsCollapseCard'))),
               ),
@@ -1226,8 +1420,9 @@ window.__ModuleLoader__.load({
                     : h('div', { className: 'sf-art-empty' }, t('wsZoomEmpty')),
             );
           }
-          return h('div', { key: m.id, className: 'sf-ws-card' },
+          return h('div', { key: m.id, className: 'sf-ws-card' + (isTopActive ? ' sf-ws-card-active' : '') },
             h('h4', null,
+              isTopActive ? h('span', { className: 'sf-vbar' }) : null,
               WS_MODULE_NUM[m.id] || '', ' ', m.label, ' ',
               // gone（有效期已过）不渲染状态提示——入口消失即足。
               m.state === 'gone' ? null
@@ -1237,29 +1432,28 @@ window.__ModuleLoader__.load({
               (m.actions || []).filter(a => a.enabled).map(a => {
                 if (a.id === 'code-view') {
                   return h('button', {
-                    key: a.id, className: 'sf-btn', disabled: props.busy, title: a.note || '',
+                    key: a.id, className: 'sf-btn sf-btn-sm', disabled: props.busy, title: a.note || '',
                     onClick: onOpenCodeDir,
                   }, a.label);
                 }
                 if (a.kind === 'view' && WS_VIEW_STAGE[a.id]) {
                   // 查看按钮=卡片转工程视图式设计（2026-12-26 功能1）；全文档缩放入口在展开卡头部。
                   return h('button', {
-                    key: a.id, className: 'sf-btn', disabled: props.busy, title: a.note || '',
+                    key: a.id, className: 'sf-btn sf-btn-sm', disabled: props.busy, title: a.note || '',
                     onClick: () => { setExpandedId(m.id); setExpOpenCode(null); ensureOverview(); },
                   }, a.label);
                 }
                 if (a.id === 'change-new') {
                   return h('button', {
-                    key: a.id, className: 'sf-btn', disabled: props.busy, title: a.note || '',
+                    key: a.id, className: 'sf-btn sf-btn-sm', disabled: props.busy, title: a.note || '',
                     onClick: onChangeNew,
                   }, a.label);
                 }
-                // 其余动作：阶段生成按钮（WS_ACTION_STAGE 映射）→ dispatch-stage 派发——Host 打包对话+
-                // 新会话播种（dogfooding 修复 2）；其余（修改/执行/验收等）仍需对话执行（REQ-016 单写者
-                // 调度；用户指令 2026-12-26 缺陷修复 3）→ 跳转项目工作区开启对话。
                 const stageId = WS_ACTION_STAGE[a.id];
                 return h('button', {
-                  key: a.id, className: 'sf-btn', disabled: props.busy,
+                  key: a.id,
+                  className: 'sf-btn sf-btn-sm' + (stageId && isTopActive ? ' sf-btn-pri' : ''),
+                  disabled: props.busy,
                   title: a.note || t('wsDialogueHint'),
                   onClick: () => (stageId
                     ? dispatchStage(stageId, t('wsStageSeed'))
@@ -1272,15 +1466,21 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'sf-ws-hidden-bar' },
             t('wsNotStarted'), '：', hidden.map(m => (WS_MODULE_NUM[m.id] || '') + ' ' + m.label).join(' · '))
           : null,
-        // 资料调用权限矩阵（REQ-036 · Q9/Q10 已裁决版）
+        // 资料调用权限矩阵（REQ-036 · Q9/Q10 已裁决版；默认紧凑收起，点击展开全部白名单规则）
         h('div', { className: 'sf-ws-card' },
-          h('h4', null, t('wsMaterialMatrix')),
-          h('div', { className: 'sf-ws-matrix' },
-            h('div', { className: 'sf-ws-matrix-row' }, h('b', null, t('wsMatrixInitialChat')), t('wsMatrixInitialChatNote')),
-            (ws.materialMatrix || []).map(row => h('div', { key: row.step, className: 'sf-ws-matrix-row' },
-              h('b', null, row.label),
-              (row.whitelist || []).map(kind => WHITELIST_LABELS[kind] || kind).join('、')))),
-          h('div', { className: 'sf-ws-note' }, t('wsMatrixDeniedNote'))),
+          h('h4', { style: { marginBottom: matrixOpen ? 6 : 0, justifyContent: 'space-between' } },
+            h('span', null, t('wsMaterialMatrix')),
+            h('button', {
+              className: 'sf-btn sf-btn-sm sf-btn-ghost',
+              onClick: () => setMatrixOpen(!matrixOpen),
+            }, matrixOpen ? t('wsMatrixCollapse') : t('wsMatrixExpand'))),
+          matrixOpen ? h(React.Fragment, null,
+            h('div', { className: 'sf-ws-matrix' },
+              h('div', { className: 'sf-ws-matrix-row' }, h('b', null, t('wsMatrixInitialChat')), t('wsMatrixInitialChatNote')),
+              (ws.materialMatrix || []).map(row => h('div', { key: row.step, className: 'sf-ws-matrix-row' },
+                h('b', null, row.label),
+                (row.whitelist || []).map(kind => WHITELIST_LABELS[kind] || kind).join('、')))),
+            h('div', { className: 'sf-ws-note' }, t('wsMatrixDeniedNote'))) : null),
         // 反馈回流（保留既有功能）
         h('div', { className: 'sf-ws-card' },
           h('h4', null, t('secFeedback')),
@@ -1433,48 +1633,72 @@ window.__ModuleLoader__.load({
 
     function OvSmBar(props) {
       const nodes = (props.strip && props.strip.nodes) || [];
-      const children = [];
-      nodes.forEach((node, index) => {
-        if (index > 0) children.push(h('div', { key: 'link-' + index, className: 'sf-sm-link' + (node.status === 'done' ? ' done' : '') }));
-        children.push(h('div', { key: node.state, className: 'sf-sm-node ' + node.status },
-          h('div', { className: 'sf-sm-dot' }, node.status === 'done' ? '✓' : node.status === 'current' ? '●' : ''),
-          h('div', { className: 'sf-sm-name' }, node.label),
-          h('div', { className: 'sf-sm-sub' }, node.note || ''),
-        ));
-      });
-      return h('div', { className: 'sf-sm' }, children);
+      return h('div', { className: 'sf-sm' },
+        nodes.map((node, index) => h('div', { key: node.state, className: 'sf-sm-node ' + node.status },
+          h('div', { className: 'sf-sm-dot' }, node.status === 'done' ? '✓' : node.status === 'current' ? '●' : String(index + 1)),
+          h('div', { className: 'sf-sm-meta' },
+            h('div', { className: 'sf-sm-name' }, node.label),
+            h('div', { className: 'sf-sm-sub' }, node.note || '—'),
+          ),
+        )),
+      );
     }
 
-    // 模块⑤ 待办（REQ-025）：一级页面区块；分组聚合；点击单开详情（依据/来源/说明——v0.4 反馈①）。
+    // 模块⑤ 待办（REQ-025）：分组计数胶囊栏 + 按需抽屉（100% 保留全部条目与分组，避免长列表霸屏）。
     function OvTodoBlock(props) {
       const t = props.t;
+      const [activeGroup, setActiveGroup] = React.useState(null);
       const [openId, setOpenId] = React.useState(null);
       const groups = (props.todos && props.todos.groups) || [];
       const total = groups.reduce((sum, group) => sum + group.items.length, 0);
+      const visibleGroups = activeGroup === 'ALL'
+        ? groups.filter(g => g.items.length > 0)
+        : activeGroup ? groups.filter(g => g.group === activeGroup) : [];
       return h('div', { className: 'sf-card' },
         h('div', { className: 'sf-todo-head' },
-          h('h2', null, t('ovTodoTitle'), h('span', { className: 'sf-lv1' }, t('ovTodoLv1'))),
-          h('span', { className: 'sf-dim' }, total === 0 ? t('ovNoTodos') : String(total)),
+          h('div', { className: 'sf-todo-head-left' },
+            h('h2', null, t('ovTodoTitle')),
+            h('span', { className: 'sf-chip', 'data-kind': total > 0 ? 'warn' : 'ok' },
+              total === 0 ? t('ovNoTodos') : String(total)),
+            total > 0 ? h('span', { className: 'sf-dim', style: { fontSize: 11.5 } }, t('ovTodoPillHint')) : null,
+          ),
+          total > 0 ? h('button', {
+            className: 'sf-btn sf-btn-sm ' + (activeGroup === 'ALL' ? 'sf-btn-pri' : 'sf-btn-ghost'),
+            onClick: () => { setActiveGroup(activeGroup === 'ALL' ? null : 'ALL'); setOpenId(null); },
+          }, activeGroup === 'ALL' ? t('ovTodoCollapseAll') : t('ovTodoExpandAll')) : null,
         ),
-        groups.map(group => h('div', { className: 'sf-todo-group', key: group.group },
-          h('div', { className: 'sf-todo-group-head' }, group.group, h('span', { className: 'sf-todo-count' }, String(group.items.length))),
-          group.items.length === 0
-            ? h('div', { className: 'sf-todo-empty' }, t('none'))
-            : group.items.map(item => h('div', { key: item.id },
-              h('div', {
-                className: 'sf-todo-item ' + (item.kind || 'plain') + (openId === item.id ? ' open' : ''),
-                onClick: () => setOpenId(openId === item.id ? null : item.id),
-              },
-                h('span', { className: 'sf-todo-dot' }),
-                h('span', null, item.title),
-              ),
-              h('div', { className: 'sf-todo-detail' + (openId === item.id ? ' open' : '') },
-                item.basis ? h('div', null, t('ovDetailBasis') + '：', item.basis) : null,
-                h('div', null, t('ovDetailSource') + '：', item.source),
-                h('div', null, item.note),
-              ),
-            )),
-        )),
+        groups.length > 0 ? h('div', { className: 'sf-todo-pills' },
+          groups.map(group => h('button', {
+            key: group.group,
+            type: 'button',
+            className: 'sf-todo-pill' + (activeGroup === group.group ? ' active' : ''),
+            onClick: () => { setActiveGroup(activeGroup === group.group ? null : group.group); setOpenId(null); },
+          },
+            h('span', null, group.group),
+            h('span', { className: 'cnt' }, String(group.items.length)),
+          )),
+        ) : null,
+        visibleGroups.length > 0 ? h('div', { className: 'sf-todo-drawer' },
+          visibleGroups.map(group => h('div', { className: 'sf-todo-group', key: group.group },
+            h('div', { className: 'sf-todo-group-head' }, group.group, h('span', { className: 'sf-todo-count' }, String(group.items.length))),
+            group.items.length === 0
+              ? h('div', { className: 'sf-todo-empty' }, t('none'))
+              : group.items.map(item => h('div', { key: item.id },
+                h('div', {
+                  className: 'sf-todo-item ' + (item.kind || 'plain') + (openId === item.id ? ' open' : ''),
+                  onClick: () => setOpenId(openId === item.id ? null : item.id),
+                },
+                  h('span', { className: 'sf-todo-dot' }),
+                  h('span', null, item.title),
+                ),
+                h('div', { className: 'sf-todo-detail' + (openId === item.id ? ' open' : '') },
+                  item.basis ? h('div', null, t('ovDetailBasis') + '：', item.basis) : null,
+                  h('div', null, t('ovDetailSource') + '：', item.source),
+                  h('div', null, item.note),
+                ),
+              )),
+          )),
+        ) : null,
       );
     }
 
@@ -1542,8 +1766,14 @@ window.__ModuleLoader__.load({
       const card = props.card;
       const t = props.t;
       const openCode = props.openCode || null;
-      return h('div', { className: 'sf-art-card' + (openCode ? ' idetail' : ''), key: card.stageId },
+      const isCompact = (card.items || []).length === 0 && !(card.brief && card.brief.length > 0);
+      return h('div', {
+        className: 'sf-art-card' + (openCode ? ' idetail' : '') + (isCompact ? ' sf-art-compact' : ''),
+        key: card.stageId,
+      },
         h('div', { className: 'sf-art-head' },
+          card.statusKind === 'frozen' ? h('span', { className: 'sf-vbar sf-vbar-ok' })
+            : card.statusKind === 'warn' ? h('span', { className: 'sf-vbar sf-vbar-warn' }) : null,
           h('span', { className: 'sf-art-stage' }, card.stageId),
           h('span', { className: 'sf-art-name' }, card.name),
           h('span', { className: 'sf-st sf-st-' + card.statusKind }, card.status),
@@ -1749,23 +1979,30 @@ window.__ModuleLoader__.load({
       );
     }
 
-    // 模块③ 基线（REQ-023）：版本轴（默认当前基线——v0.2 反馈①）+ 纳入清单 + 相邻差异；只读。
+    // 模块③ 基线（REQ-023）：版本轴（默认当前基线——v0.2 反馈①）+ 纳入清单 + 相邻差异（可折叠）；只读。
     function OvBaselines(props) {
       const t = props.t;
       const baselines = props.baselines || {};
       const records = baselines.records || [];
       const [activeId, setActiveId] = React.useState(null);
+      const [showAllDiffs, setShowAllDiffs] = React.useState(false);
       const currentId = baselines.current;
       const active = records.find(record => record.id === (activeId || currentId)) || records[records.length - 1] || null;
       if (records.length === 0) return h('div', { className: 'sf-art-empty' }, t('none'));
+      const allDiffs = baselines.diffs || [];
+      const visibleDiffs = showAllDiffs || allDiffs.length <= 3 ? allDiffs : allDiffs.slice(-3);
       return h('div', null,
         h('div', { className: 'sf-diff-box' },
-          (baselines.diffs || []).map((diff, index) => h('div', { className: 'sf-diff-row', key: index },
-            h('span', { className: 'sf-diff-tag' }, diff.tag), h('span', null, diff.text))),
-          h('div', { className: 'sf-diff-row' },
-            h('span', { className: 'sf-diff-tag' }, t('ovBaselineCurrent') + '：' + currentId),
-            h('span', null, '· ', t('ovViewing') + '：', active ? active.id : '—'),
+          h('div', { className: 'sf-diff-head' },
+            h('span', { className: 'sf-chip', 'data-kind': 'state' },
+              t('ovBaselineCurrent') + '：' + currentId + ' · ' + t('ovViewing') + '：' + (active ? active.id : '—')),
+            allDiffs.length > 3 ? h('button', {
+              className: 'sf-btn sf-btn-sm sf-btn-ghost',
+              onClick: () => setShowAllDiffs(!showAllDiffs),
+            }, showAllDiffs ? t('ovDiffCollapse') : t('ovDiffExpandAll') + ' (' + allDiffs.length + ')') : null,
           ),
+          visibleDiffs.map((diff, index) => h('div', { className: 'sf-diff-row', key: index },
+            h('span', { className: 'sf-diff-tag' }, diff.tag), h('span', null, diff.text))),
         ),
         h('div', { className: 'sf-bl-wrap' },
           h('div', { className: 'sf-bl-axis' },
@@ -1840,6 +2077,7 @@ window.__ModuleLoader__.load({
     function ProcessOverview(props) {
       const t = props.t;
       const [tab, setTab] = React.useState('artifacts');
+      const [stageDetailOpen, setStageDetailOpen] = React.useState(false);
       if (props.error) {
         return h('div', { className: 'sf-dim' },
           t('ovError'), props.error === 'NO_ROUTE' ? t('ovNoOverview') : String(props.error));
@@ -1848,28 +2086,49 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'sf-dim' }, t('ovLoading'));
       }
       const overview = props.overview;
+      // 移除与顶部常驻状态机冗余的「当前阶段」Tab（原作者 2026-12-29 反馈），预算/环境详情折叠在顶部常驻卡内。
       const tabs = [
         { id: 'artifacts', label: t('modArtifacts') },
         { id: 'trace', label: t('modTrace') },
         { id: 'baselines', label: t('modBaselines') },
-        { id: 'stage', label: t('modStage') },
       ];
+      const hasStageDetail = !!(overview.stageDetail && (overview.stageDetail.entries || []).length > 0);
       return h('div', { className: 'sf-ov' },
-        h('div', { className: 'sf-card sf-topbar' },
-          h('div', { className: 'sf-brand' },
-            h('div', { className: 'sf-logo' }, 'SF'),
-            h('div', null,
-              h('div', { className: 'sf-title-lg' }, overview.topbar.title),
-              h('div', { className: 'sf-subtitle' }, overview.topbar.subtitle),
+        h('div', { className: 'sf-card sf-ov-hero' },
+          h('div', { className: 'sf-topbar' },
+            h('div', { className: 'sf-brand' },
+              h('div', { className: 'sf-logo' }, 'SF'),
+              h('div', null,
+                h('div', { className: 'sf-title-lg' }, overview.topbar.title),
+                h('div', { className: 'sf-subtitle' }, overview.topbar.subtitle),
+              ),
+            ),
+            h('div', { className: 'sf-chips' },
+              (overview.topbar.chips || []).map((chip, index) => h(OvChip, { key: index, chip: chip })),
             ),
           ),
-          h('div', { className: 'sf-chips' },
-            (overview.topbar.chips || []).map((chip, index) => h(OvChip, { key: index, chip: chip })),
+          h('div', { className: 'sf-sm-wrap' },
+            h('div', { className: 'sf-sm-head' },
+              h('div', { className: 'sf-subtitle' }, t('ovStageLabel')),
+              hasStageDetail ? h('button', {
+                className: 'sf-btn sf-btn-sm ' + (stageDetailOpen ? 'active' : 'sf-btn-ghost'),
+                onClick: () => setStageDetailOpen(!stageDetailOpen),
+              }, t('ovStageDetailToggle'), stageDetailOpen ? ' ▴' : ' ▾') : null,
+            ),
+            h(OvSmBar, { strip: overview.stageStrip }),
+            stageDetailOpen && hasStageDetail ? h('div', { className: 'sf-stage-drawer' },
+              overview.stageStrip && overview.stageStrip.summary
+                ? h('div', { className: 'sf-stage-note' }, overview.stageStrip.summary) : null,
+              h('div', { className: 'sf-stage-entries' },
+                (overview.stageDetail.entries || []).map((entry, index) => h('div', { className: 'sf-entry', key: index },
+                  h('span', { className: 'sf-el' }, entry.label),
+                  h('span', { className: 'sf-ev sf-ev-' + (entry.kind || 'plain') }, entry.value),
+                )),
+              ),
+              overview.stageDetail.src
+                ? h('div', { className: 'sf-art-src' }, t('ovSrcPrefix') + ': ' + overview.stageDetail.src) : null,
+            ) : null,
           ),
-        ),
-        h('div', { className: 'sf-card' },
-          h('div', { className: 'sf-subtitle', style: { marginBottom: 10 } }, t('ovStageLabel')),
-          h(OvSmBar, { strip: overview.stageStrip }),
         ),
         h(OvTodoBlock, { todos: overview.todos, t: t }),
         h('div', { className: 'sf-tabs' },
@@ -1882,11 +2141,12 @@ window.__ModuleLoader__.load({
         tab === 'artifacts' ? h(OvArtifacts, { cards: overview.artifacts, t: t }) : null,
         tab === 'trace' ? h(OvTrace, { trace: overview.trace, t: t }) : null,
         tab === 'baselines' ? h(OvBaselines, { baselines: overview.baselines, t: t }) : null,
-        tab === 'stage' ? h(OvStage, { detail: overview.stageDetail, strip: overview.stageStrip, t: t }) : null,
       );
     }
 
     function Panel() {
+      const rootRef = React.useRef(null);
+      const hostTheme = useHostTheme(rootRef);
       const [state, setState] = React.useState(null);
       const [view, setView] = React.useState('requester');
       const [error, setError] = React.useState(null);
@@ -2002,15 +2262,16 @@ window.__ModuleLoader__.load({
         setRefreshTick(n => n + 1);
       }, [activeProjectId, reloadWorkspace, view, healStaleProject]);
       const t = translate;
-      return h('div', { className: 'sf-root' },
+      return h('div', { className: 'sf-root', ref: rootRef, 'data-sf-theme': hostTheme },
         h('style', null, CSS),
         h('div', { className: 'sf-head' },
-          h(SfIcon),
-          h('span', { className: 'sf-title' }, t('title')),
-          h('div', { className: 'sf-toggle' },
-            h('button', { 'data-active': view === 'requester' ? '1' : '0', onClick: () => setView('requester') }, t('viewRequester')),
-            h('button', { 'data-active': view === 'engineering' ? '1' : '0', onClick: () => setView('engineering') }, t('viewEngineering'))),
-          h('button', { className: 'sf-btn', onClick: onRefresh }, t('refresh'))),
+          h('div', { className: 'sf-head-left' },
+            h('span', { className: 'sf-logo-sm' }, h(SfIcon)),
+            h('span', { className: 'sf-title' }, t('title')),
+            h('div', { className: 'sf-toggle' },
+              h('button', { 'data-active': view === 'requester' ? '1' : '0', onClick: () => setView('requester') }, t('viewRequester')),
+              h('button', { 'data-active': view === 'engineering' ? '1' : '0', onClick: () => setView('engineering') }, t('viewEngineering')))),
+          h('button', { className: 'sf-btn sf-btn-sm sf-btn-ghost', onClick: onRefresh }, t('refresh'))),
         error ? h('div', { className: 'sf-err' }, t('errorPrefix'), error) : null,
         state === null ? h('div', { className: 'sf-dim' }, t('loading')) :
           state.initialized === false ? h(InitCard, { t: t }) :

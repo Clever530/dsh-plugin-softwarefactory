@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-softwarefactory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Software Factory (SF): conversational five-stage software development pipeline for DeepSeek Harness — requirements, design, code, test, acceptance; machine gates, real-run evidence, preview delivery.",
   "private": true,
   "type": "module",
