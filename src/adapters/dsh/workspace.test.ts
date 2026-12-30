@@ -105,6 +105,19 @@ describe('buildWorkspaceData 生命周期派生（设计 §3.7）', () => {
     expect(data.order).toEqual(['test', 'requirement', 'design', 'code', 'change']);
   });
 
+  it('约定兼容（2026-12-30 用户 bug 报告：依然不一致）：S02 英文执行器 id（design-spec-*）同样视为已生成', async () => {
+    const root = makeRoot();
+    putArtifact(root, 'S01', '需求卡-WI-T-v1.0.json');
+    putArtifact(root, 'S02', 'design-spec-WI-T-v0.1.json');
+    const data = await build(root, { current: 'S02' });
+    const byId = Object.fromEntries(data.modules.map(m => [m.id, m]));
+    // 设计视为已生成：生成设计消失、查看/修改出现；需求修改消失（下一步已生成）。
+    expect(byId.design?.actions.find(a => a.id === 'design-generate')?.enabled).toBe(false);
+    expect(byId.design?.actions.find(a => a.id === 'design-view')?.enabled).toBe(true);
+    expect(byId.design?.actions.find(a => a.id === 'design-modify')?.enabled).toBe(true);
+    expect(byId.requirement?.actions.find(a => a.id === 'req-modify')?.enabled).toBe(false);
+  });
+
   it('资料权限矩阵：六步骤+初始聊天总则（REQ-036/Q9）', async () => {
     const root = makeRoot();
     const data = await build(root);

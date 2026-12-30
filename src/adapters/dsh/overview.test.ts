@@ -558,6 +558,44 @@ describe('deriveStageArtifacts（五卡）', () => {
       expect(card?.itemsLabel).toBe('');
     }
   });
+
+  it('S04/S05 识别（2026-12-30 用户指令）：test-report-*/acceptance-record-* 命中即出真实卡', () => {
+    const base = WORKITEM as unknown as Record<string, unknown>;
+    const notStarted = {
+      ...base,
+      stageStates: { ...(base.stageStates as object), S04: 'not-started', S05: 'not-started' },
+    } as unknown as WorkItem;
+    const cardsTest = deriveStageArtifacts({
+      workItem: notStarted,
+      model: loadProcessModel(),
+      requirementMd: REQUIREMENT_MD, scenarioMd: SCENARIO_MD, designMd: DESIGN_MD,
+      designFileLabel: 'd', requirementFileLabel: 'r', scenarioFileLabel: 's',
+      testArtifact: { path: 'artifacts/S04/test-report-WI-T-v0.1.json', version: 'v0.1' },
+      acceptanceArtifact: { path: 'artifacts/S05/acceptance-record-WI-T-v0.1.json', version: 'v0.1' },
+    });
+    expect(cardsTest[3]?.status).toContain('草案 · v0.1');
+    expect(cardsTest[3]?.src).toContain('test-report-WI-T-v0.1.json');
+    expect(cardsTest[4]?.status).toContain('草案 · v0.1');
+    expect(cardsTest[4]?.statusKind).toBe('warn');
+  });
+
+  it('S03 识别（无 stageEntry 但阶段已开始）：按阶段状态如实展示，不再误报未生成', () => {
+    const base = WORKITEM as unknown as Record<string, unknown>;
+    const { stageEntry: _omit, ...rest } = base;
+    const noEntry = {
+      ...rest,
+      stageStates: { ...(rest.stageStates as object), S03: 'running' },
+    } as unknown as WorkItem;
+    const cards3 = deriveStageArtifacts({
+      workItem: noEntry,
+      model: loadProcessModel(),
+      requirementMd: REQUIREMENT_MD, scenarioMd: SCENARIO_MD, designMd: DESIGN_MD,
+      designFileLabel: 'd', requirementFileLabel: 'r', scenarioFileLabel: 's',
+    });
+    expect(cards3[2]?.status).toContain('进行中');
+    expect(cards3[2]?.statusKind).toBe('warn');
+    expect(cards3[2]?.brief.some(line => line.includes('隔离 worktree'))).toBe(true);
+  });
 });
 
 // ================= buildOverview 全链路 + 路由 =================
