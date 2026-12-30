@@ -99,10 +99,13 @@ const DOMAIN_MODULE: Record<string, WorkspaceModule['id']> = {
   acceptance: 'acceptance',
 };
 
-/** 产物存在性（artifacts/<stage>/ 下有关键词文件即视为已生成）。 */
-async function hasArtifact(storage: StorageAdapter, stage: string, keyword: string): Promise<boolean> {
+/** 产物存在性（artifacts/<stage>/ 下有关键词文件即视为已生成）。
+ * 约定兼容（用户指令 2026-12-30「依然不一致」）：S02/S03 执行器按英文 id 落盘（design-spec-* /
+ * requirement-card-* 等），S01 按中文约定（需求卡-*）——中文约定与英文执行器 id 任一命中即视为已生成，
+ * 保证面板与对话状态一致（执行器 id 统一为另一立项，见设计说明 §5 排除清单）。 */
+async function hasArtifact(storage: StorageAdapter, stage: string, keywords: string[]): Promise<boolean> {
   const names = await storage.listDir(`artifacts/${stage}`).catch(() => [] as string[]);
-  return names.some(name => name.includes(keyword) && (name.endsWith('.json') || name.endsWith('.md')));
+  return names.some(name => keywords.some(keyword => name.includes(keyword)) && (name.endsWith('.json') || name.endsWith('.md')));
 }
 
 /** 阶段状态（workItem.stageStates；无工作项 not-started）。 */
@@ -140,9 +143,9 @@ export async function buildWorkspaceData(input: BuildWorkspaceInput): Promise<Wo
   const acceptanceDone = s05State === 'merged' || s05State === 'confirmed';
 
   const [reqGenerated, designGenerated, testCasesGenerated] = await Promise.all([
-    hasArtifact(input.storage, 'S01', '需求卡'),
-    hasArtifact(input.storage, 'S02', '设计说明'),
-    hasArtifact(input.storage, 'S04', '测试'),
+    hasArtifact(input.storage, 'S01', ['需求卡', 'requirement-card']),
+    hasArtifact(input.storage, 'S02', ['设计说明', 'design-spec']),
+    hasArtifact(input.storage, 'S04', ['测试', 'test']),
   ]);
   // 缺陷①产品加固：孤儿文档扫描（只读）——面板对「有文档无工作项」如实展示+一键索引入口。
   const unindexed = await scanOrphanArtifacts(

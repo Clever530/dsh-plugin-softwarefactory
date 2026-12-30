@@ -825,6 +825,18 @@ export interface StageArtifactDeriveInput {
   designFileLabel: string;
   requirementFileLabel: string;
   scenarioFileLabel: string;
+  /** 测试识别（用户指令 2026-12-30）：test-report 家族与「测试记录」中文约定任一命中；null=未生成。 */
+  testArtifact?: { path: string; version: string } | null;
+  /** 验收识别：acceptance-record 家族与「验收记录」中文约定任一命中；null=未生成。 */
+  acceptanceArtifact?: { path: string; version: string } | null;
+  /** S02 设计文档路径版本号（refs.version 缺失时回退——草案态状态标签用）。 */
+  designVersion?: string;
+}
+
+/** 产物路径提取版本号（test-report-WI-x-v0.1.json → v0.1）。 */
+function versionFromPath(filePath: string): string {
+  const match = /-v(\d+\.\d+)\.(json|md)$/.exec(filePath);
+  return match ? `v${match[1]}` : '';
 }
 
 /** 五阶段产物卡片（REQ-021）：有产物→解析条目；未生成→「未生成」占位（不空白不报错）。 */
@@ -841,7 +853,9 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
     const refs = stageRefs[stage.stageId] ?? {};
     const isS01 = stage.stageId === 'S01';
     const isS02 = stage.stageId === 'S02';
-    const hasArtifacts = (isS01 && reqEntries.length > 0) || (isS02 && design !== null && design.modules.length > 0);
+    // S02 以「文档找到」为准（执行器 design-spec 模板章节结构与 parseDesignSpec 期望未必一致——
+    // modules 空也出卡，条目留空如实展示）；S01 以解析条目为准。
+    const hasArtifacts = (isS01 && reqEntries.length > 0) || (isS02 && design !== null);
 
     if (hasArtifacts) {
       const items: ArtifactItem[] = [];
@@ -868,7 +882,7 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
         status = `${freezeLabel === '待确认' ? '待确认' : '已冻结'} · ${version || '—'}`;
         if (freezeLabel === '待确认') statusKind = 'warn';
       } else {
-        const version = firstSegment(String(refs.version ?? ''));
+        const version = firstSegment(String(refs.version ?? '')) || input.designVersion || '';
         for (const module of design?.modules ?? []) {
           items.push({ code: module.code, name: module.name, text: module.text, src: `${input.designFileLabel} §2` });
         }
@@ -877,7 +891,10 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
         src = input.designFileLabel;
         brief.push(`产物：设计说明${version ? ` ${version}` : ''}（含过程总览五模块设计）`);
         brief.push(`门禁：机器自检 ${String(refs.selfCheckResult ?? '—')} + 人工确认（${String(refs.confirmedDialogRef ?? '—').slice(0, 40)}）`);
-        const freezeLabel = versionFreezeLabel(String(refs.version ?? ''));
+        // 冻结标签看阶段状态：未确认（review/running 等）=待确认——草案态不得标「已冻结」。
+        const freezeLabel = (state === 'confirmed' || state === 'baselined' || state === 'merged')
+          ? versionFreezeLabel(String(refs.version ?? ''))
+          : '待确认';
         status = `${freezeLabel === '待确认' ? '待确认' : '已冻结'} · ${version || '—'}`;
         if (freezeLabel === '待确认') statusKind = 'warn';
       }
@@ -928,9 +945,49 @@ export function deriveStageArtifacts(input: StageArtifactDeriveInput): StageArti
       continue;
     }
 
-    // S04/S05 及未生成阶段：「未生成」占位。
-    // 不注入模型固定描述（目标/预期产物/准出标准）——空项目不显示固定文案；
-    // 卡片内容随项目真实生成内容填充（用户指令 2026-12-26）。
+    // 代码/测试/验收识别（用户指令 2026-12-30）：S04/S05 产物按英文执行器 id 落盘（test-report-*/
+    // acceptance-record-*），中文约定与英文 id 任一命中即出真实卡（草案/进行中/已确认按阶段状态）；
+    // 未生成保持占位。S03 代码产物不落 artifacts/（隔离 worktree REQ-011）：无 stageEntry 但阶段已开始
+    // 时按阶段状态如实展示（进行中/机器准出/已合并），不再误报「未生成」。
+    // 新识别分支仅覆盖 S03/S04/S05（S01/S02 有专属分支，解析失败不得落入此处误标）。
+    const located = stage.stageId === 'S04'
+      ? (input.testArtifact ?? null)
+      : stage.stageId === 'S05' ? (input.acceptanceArtifact ?? null) : null;
+    const isLateStage = stage.stageId === 'S03' || stage.stageId === 'S04' || stage.stageId === 'S05';
+    if (isLateStage && (located !== null || state !== 'not-started')) {
+      const version = located?.version ?? '';
+      const finished = state === 'confirmed' || state === 'baselined' || state === 'merged';
+      const started = state === 'running' || state === 'review' || state === 'inputs-ready';
+      const label = stage.stageId === 'S04' ? '测试记录' : '验收记录';
+      const status = stage.stageId === 'S03'
+        ? (started ? '进行中 · 编码/构建/自测（隔离 worktree）' : (state === 'merged' ? '已合并' : '机器准出通过 · 代码在隔离分支'))
+        : state === 'not-started' ? `草案 · ${version || '—'}`
+          : started ? `进行中 · ${version || '—'}`
+            : state === 'merged' ? `已合并 · ${version}` : `已确认 · ${version}`;
+      const statusKind: StageArtifactCard['statusKind'] = stage.stageId === 'S03'
+        ? (started ? 'warn' : 'current')
+        : (finished ? 'frozen' : 'warn');
+      cards.push({
+        stageId: stage.stageId, name: stage.name, purpose: stage.purpose,
+        status, statusKind,
+        brief: [
+          `目标：${stage.purpose}`,
+          stage.stageId === 'S03'
+            ? '代码位置：隔离 worktree/分支（REQ-011）；artifacts/S03 不落盘'
+            : located ? `产物：${label} ${version}（${located.path}）` : `产物：${label} 未生成（阶段 ${state}）`,
+        ],
+        itemsLabel: '',
+        items: [],
+        note: stage.stageId === 'S03'
+          ? 'S03 摘要（门禁/准出/提交/返工）由 stageEntry 填充；无 stageEntry 时按阶段状态与代码位置如实展示（用户指令 2026-12-30）。'
+          : stage.stageId === 'S04'
+            ? '测试执行依据 BuildRunner 真实记录（REQ-003/013）；结果与 Run/Evidence 一致；代码或环境变化后旧证据标记待复查、不沿用。'
+            : '四动作独立（REQ-014）：体验/接受/放弃/继续修改；合并不自动触发正式发布，发布须单独授权。',
+        src: located?.path ?? `process/workitems/${workItem?.workItemId ?? '—'}.json (stageStates.${stage.stageId})`,
+      });
+      continue;
+    }
+    // 未生成阶段：「未生成」占位（不注入模型固定描述——空项目不显示固定文案；内容随生成填充，用户指令 2026-12-26）。
     cards.push({
       stageId: stage.stageId, name: stage.name, purpose: stage.purpose,
       status: '未生成 · 阶段未开始', statusKind: 'none',
@@ -1007,13 +1064,16 @@ async function readProjectData(storage: StorageAdapter, workItem: WorkItem | und
     }
     return readTextSafe(rel);
   };
-  const locateArtifact = async (dir: string, keyword: string, refPath?: unknown): Promise<{ path: string; content: string } | null> => {
+  // 约定兼容（用户指令 2026-12-30）：中文约定与英文执行器 id 任一命中（S02 design-spec-* 等）。
+  // scope=当前工作项 id：产物文件名含 -WI-xxx-，限定当前工作项避免跨工作项文档泄漏
+  // （多工作项工程下根工程 S01 卡曾显示其他 WI 的冻结版本——用户报告「依然不一致」类根因之一）。
+  const locateArtifact = async (dir: string, keywords: string[], refPath?: unknown, scope?: string): Promise<{ path: string; content: string } | null> => {
     if (typeof refPath === 'string' && refPath) {
       const content = await readArtifact(refPath);
       if (content !== null) return { path: refPath, content };
     }
     const names = await storage.listDir(dir).catch(() => [] as string[]);
-    const candidates = names.filter(name => name.includes(keyword) && (name.endsWith('.md') || name.endsWith('.json')))
+    const candidates = names.filter(name => keywords.some(keyword => name.includes(keyword)) && (!scope || name.includes(scope)) && (name.endsWith('.md') || name.endsWith('.json')))
       .map(name => {
         const version = /-v(\d+)\.(\d+)\.(json|md)$/.exec(name);
         return version
@@ -1031,10 +1091,15 @@ async function readProjectData(storage: StorageAdapter, workItem: WorkItem | und
     storage.readJson<Record<string, unknown>>('sf.json').catch(() => null),
     listChanges(),
     listBaselinesRaw(),
-    locateArtifact('artifacts/S01', '需求卡', (workItem?.stageRefs?.S01 as Record<string, unknown> | undefined)?.requirementCard),
-    locateArtifact('artifacts/S01', '验收场景', (workItem?.stageRefs?.S01 as Record<string, unknown> | undefined)?.acceptanceScenarios),
-    locateArtifact('artifacts/S02', '设计说明', (workItem?.stageRefs?.S02 as Record<string, unknown> | undefined)?.designSpec),
+    locateArtifact('artifacts/S01', ['需求卡', 'requirement-card'], (workItem?.stageRefs?.S01 as Record<string, unknown> | undefined)?.requirementCard, workItem?.workItemId),
+    locateArtifact('artifacts/S01', ['验收场景', 'acceptance-scenario'], (workItem?.stageRefs?.S01 as Record<string, unknown> | undefined)?.acceptanceScenarios, workItem?.workItemId),
+    locateArtifact('artifacts/S02', ['设计说明', 'design-spec'], (workItem?.stageRefs?.S02 as Record<string, unknown> | undefined)?.designSpec, workItem?.workItemId),
     runsByStage(),
+  ]);
+  // 测试/验收识别（用户指令 2026-12-30）：英文执行器 id 与中文约定双命中；同样限定当前工作项避免跨 WI 泄漏。
+  const [testArtifact, acceptanceArtifact] = await Promise.all([
+    locateArtifact('artifacts/S04', ['测试', 'test'], undefined, workItem?.workItemId),
+    locateArtifact('artifacts/S05', ['验收', 'acceptance'], undefined, workItem?.workItemId),
   ]);
 
   const artifactFileReaders = new Map<string, string>();
@@ -1042,7 +1107,7 @@ async function readProjectData(storage: StorageAdapter, workItem: WorkItem | und
   if (scenario) artifactFileReaders.set(scenario.path, scenario.content);
   if (design) artifactFileReaders.set(design.path, design.content);
 
-  return { meta, crFiles, baselineFiles, requirement, scenario, design, runs, artifactFileReaders };
+  return { meta, crFiles, baselineFiles, requirement, scenario, design, runs, artifactFileReaders, testArtifact, acceptanceArtifact };
 }
 
 /** 主入口：组装过程总览只读数据（五模块 + 顶栏 + 状态机横条）。 */
@@ -1121,6 +1186,9 @@ export async function buildOverview(input: BuildOverviewInput): Promise<Overview
     designFileLabel: data.design?.path ?? 'artifacts/S02/设计说明（最新）',
     requirementFileLabel: data.requirement?.path ?? 'artifacts/S01/需求卡（最新）',
     scenarioFileLabel: data.scenario?.path ?? 'artifacts/S01/验收场景（最新）',
+    designVersion: data.design ? versionFromPath(data.design.path) : undefined,
+    testArtifact: data.testArtifact ? { path: data.testArtifact.path, version: versionFromPath(data.testArtifact.path) } : null,
+    acceptanceArtifact: data.acceptanceArtifact ? { path: data.acceptanceArtifact.path, version: versionFromPath(data.acceptanceArtifact.path) } : null,
   });
 
   // 顶栏 chips。
